@@ -1,4 +1,7 @@
 # Builds the Mac app with the Minus Hax tab and replays, for Intel and Apple silicon in one app.
+#
+# Everything needed for the app runs on Intel, because GitHub is often short of Apple silicon
+# machines. Those only run extra checks, which don't hold up the app.
 name: Minus Hax for Mac
 
 on:
@@ -17,7 +20,7 @@ concurrency:
 jobs:
   dependencies:
     name: Qt and MoltenVK
-    runs-on: macos-15
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v6
       - name: Restore Qt
@@ -73,12 +76,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - arch: arm64
-            runner: macos-15
-          - arch: x86_64
-            runner: macos-15-intel
-    runs-on: ${{ matrix.runner }}
+        arch: [x86_64, arm64]
+    runs-on: macos-15-intel
     env:
       CCACHE_BASEDIR: ${{ github.workspace }}
       CCACHE_DIR: ${{ github.workspace }}/.ccache
@@ -112,6 +111,8 @@ jobs:
       - name: Configure
         run: |
           cmake -S . -B build -GNinja \
+            -DCMAKE_SYSTEM_NAME=Darwin \
+            -DCMAKE_SYSTEM_PROCESSOR=${{ matrix.arch }} \
             -DCMAKE_OSX_ARCHITECTURES=${{ matrix.arch }} \
             -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 \
             -DCMAKE_PREFIX_PATH="$HOME/deps;$HOME/moltenvk" \
@@ -141,14 +142,25 @@ jobs:
           path: .ccache
           key: minus-hax-ccache-${{ matrix.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Test Minus Hax and replays
+        if: matrix.arch == 'x86_64'
         run: build/Binaries/Tests/tests --gtest_filter='Minus*'
       # PatchAllowlist.VerifyHashes fails in the release this is based on, so this doesn't stop the
       # build.
       - name: Test everything
+        if: matrix.arch == 'x86_64'
         continue-on-error: true
         run: build/Binaries/Tests/tests --gtest_brief=1
       - name: Pack
-        run: tar -C build/Binaries -cJf app-${{ matrix.arch }}.tar.xz DolphinQt.app
+        run: |
+          tar -C build/Binaries -cJf app-${{ matrix.arch }}.tar.xz DolphinQt.app
+          tar -C build/Binaries -cJf tests-${{ matrix.arch }}.tar.xz Tests
+      - uses: actions/upload-artifact@v4
+        if: matrix.arch == 'arm64'
+        with:
+          name: tests-arm64
+          path: tests-arm64.tar.xz
+          compression-level: 0
+          retention-days: 7
       - uses: actions/upload-artifact@v4
         with:
           name: app-${{ matrix.arch }}
@@ -159,7 +171,7 @@ jobs:
   package:
     name: Package
     needs: build
-    runs-on: macos-15
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v6
       - uses: actions/download-artifact@v4
@@ -188,6 +200,7 @@ jobs:
       matrix:
         runner: [macos-15, macos-15-intel]
     runs-on: ${{ matrix.runner }}
+    continue-on-error: ${{ matrix.runner == 'macos-15' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
@@ -201,3 +214,22 @@ jobs:
         with:
           name: smoke-test-${{ matrix.runner }}
           path: results
+
+  test-arm64:
+    name: Test (arm64)
+    needs: build
+    runs-on: macos-15
+    continue-on-error: true
+    timeout-minutes: 30
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: tests-arm64
+      - name: Test Minus Hax and replays
+        run: |
+          tar -xJf tests-arm64.tar.xz
+          codesign -f -s - Tests/tests
+          Tests/tests --gtest_filter='Minus*'
+      - name: Test everything
+        continue-on-error: true
+        run: Tests/tests --gtest_brief=1
