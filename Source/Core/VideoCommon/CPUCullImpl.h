@@ -19,13 +19,13 @@
 #error This file is meant to be used by CPUCull.cpp only!
 #endif
 
-#if defined(__GNUC__) && defined(USE_FMA) && !(defined(__AVX__) && defined(__FMA__))
+#if (defined(__GNUC__) || defined(__clang__)) && defined(USE_FMA) && !(defined(__AVX__) && defined(__FMA__))
 #define ATTR_TARGET __attribute__((target("avx,fma")))
-#elif defined(__GNUC__) && defined(USE_AVX) && !defined(__AVX__)
+#elif (defined(__GNUC__) || defined(__clang__)) && defined(USE_AVX) && !defined(__AVX__)
 #define ATTR_TARGET __attribute__((target("avx")))
-#elif defined(__GNUC__) && defined(USE_SSE41) && !defined(__SSE4_1__)
+#elif (defined(__GNUC__) || defined(__clang__)) && defined(USE_SSE41) && !defined(__SSE4_1__)
 #define ATTR_TARGET __attribute__((target("sse4.1")))
-#elif defined(__GNUC__) && defined(USE_SSE3) && !defined(__SSE3__)
+#elif (defined(__GNUC__) || defined(__clang__)) && defined(USE_SSE3) && !defined(__SSE3__)
 #define ATTR_TARGET __attribute__((target("sse3")))
 #else
 #define ATTR_TARGET
@@ -219,7 +219,7 @@ LoadTransform2Vertices(const u8* v0data, const u8* v1data,                  //
       v01 = _mm256_blend_ps(_mm256_castps128_ps256(v0), v1, 0x30);
     }
 
-#ifdef __clang__
+#if defined(__clang__) && !defined(_MSC_VER)
     // Clang's optimizer is dumb, yay
     // It sees TransformVertexYMM doing broadcasts and is like
     // "let's broadcast *before* we combine v0 and v1!  Then we can use vbroadcastss!"

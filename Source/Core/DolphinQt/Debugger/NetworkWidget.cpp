@@ -259,10 +259,10 @@ void NetworkWidget::ConnectWidgets()
 
 #if QT_VERSION >= QT_VERSION_CHECK(6, 7, 0)
   using CheckState = Qt::CheckState;
-  static constexpr auto checkStateChanged = &QCheckBox::checkStateChanged;
+  static const auto checkStateChanged = &QCheckBox::checkStateChanged;
 #else
   using CheckState = int;
-  static constexpr auto checkStateChanged = &QCheckBox::stateChanged;
+  static const auto checkStateChanged = &QCheckBox::stateChanged;
 #endif
 
   connect(m_dump_ssl_read_checkbox, checkStateChanged, [](CheckState state) {

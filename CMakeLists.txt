@@ -278,7 +278,11 @@ if(MSVC)
 
   # Request deterministic builds
   add_compile_options(/experimental:deterministic)
-  add_link_options(/experimental:deterministic)
+  if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
+    add_link_options(/experimental:deterministic)
+  else()
+    add_link_options(/Brepro)
+  endif()
 
   # Enable function-level linking
   add_compile_options(/Gy)
@@ -874,4 +878,4 @@ list(APPEND CPACK_SOURCE_IGNORE_FILES "${CMAKE_BINARY_DIR}")
 
 # CPack must be included after the CPACK_* variables are set in order for those
 # variables to take effect.
-Include(CPack)
+Include(CPack)

@@ -531,6 +531,11 @@ if(WIN32)
     WIN32_EXECUTABLE TRUE
   )
 
+  if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
+    # lld-link would pick Qt's WinMain over our wWinMain.
+    target_link_options(project-plus-dolphin PRIVATE /ENTRY:wWinMainCRTStartup)
+  endif()
+
   # Copy Sys dir
   add_custom_command(TARGET project-plus-dolphin POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E remove_directory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/Sys"
