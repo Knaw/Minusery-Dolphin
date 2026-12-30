@@ -51,6 +51,7 @@ enum class SettingsWindowPaneIndex : int
   Wii,
   Triforce,
   Advanced,
+  MinusHax,
 };
 
 class SettingsWindow final : public StackedSettingsWindow

@@ -30,6 +30,14 @@ if(GIT_FOUND)
     ERROR_QUIET)
 endif()
 
+# Minus Hax builds only change Dolphin's settings window, so they identify as the release they are
+# based on. NetPlay refuses to connect builds that have different revisions.
+set(MINUS_HAX_BASE_REVISION "692608402a6100752c503a251677b538ce4ede06")
+set(DOLPHIN_WC_REVISION "${MINUS_HAX_BASE_REVISION}")
+set(DOLPHIN_WC_DESCRIBE "692608402a")
+set(DOLPHIN_WC_BRANCH "master")
+set(DOLPHIN_WC_COMMITS_AHEAD_MASTER 0)
+
 string(TIMESTAMP DOLPHIN_WC_BUILD_DATE "%Y-%m-%d" UTC)
 
 # version number

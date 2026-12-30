@@ -4,6 +4,8 @@
 #pragma once
 
 #include <functional>
+#include <string>
+#include <vector>
 
 #include "Common/Common.h"
 #include "Common/CommonTypes.h"
@@ -15,6 +17,18 @@ static constexpr auto SD_UNPACK_TEXT = _trans("Unpack SD Card Now");
 
 bool SyncSDFolderToSDImage(const std::function<bool()>& cancelled, bool deterministic);
 bool SyncSDImageToSDFolder(const std::function<bool()>& cancelled);
+
+struct SDImageFile
+{
+  // Path from the root of the SD card, using forward slashes.
+  std::string path;
+  std::string contents;
+};
+
+// Creates or replaces individual files in the existing SD image, leaving everything else on it
+// alone. The directories the files go in must already exist. Files are written in order, and each
+// is read back before it replaces the old version.
+bool WriteFilesToSDImage(const std::vector<SDImageFile>& files);
 
 class FatFsCallbacks
 {

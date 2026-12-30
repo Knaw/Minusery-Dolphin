@@ -835,6 +835,111 @@ bool SyncSDImageToSDFolder(const std::function<bool()>& cancelled)
   return true;
 }
 
+static bool ReplaceFileInMountedImage(const SDImageFile& file)
+{
+  const auto check = [&file](FRESULT error_code, std::string_view action) {
+    if (error_code == FR_OK)
+      return true;
+    ERROR_LOG_FMT(COMMON, "Failed to {} {} in SD image: {}", action, file.path,
+                  FatFsErrorToString(error_code));
+    return false;
+  };
+
+  // Write to a temporary file first so that the old version survives if anything goes wrong.
+  const std::string temp_path =
+      file.path.substr(0, file.path.find_last_of('/') + 1) + "DOLPHIN.TMP";
+  const UINT size = static_cast<UINT>(file.contents.size());
+
+  FIL handle{};
+  if (!check(f_open(&handle, temp_path.c_str(), FA_CREATE_ALWAYS | FA_WRITE | FA_READ),
+             "create temporary file for"))
+  {
+    return false;
+  }
+
+  UINT written = 0;
+  bool good = check(f_write(&handle, file.contents.data(), size, &written), "write");
+  if (good && written != size)
+  {
+    ERROR_LOG_FMT(COMMON, "SD image is full, could not write {}", file.path);
+    good = false;
+  }
+
+  if (good)
+  {
+    std::string read_back(size, '\0');
+    UINT read = 0;
+    good = check(f_lseek(&handle, 0), "seek") &&
+           check(f_read(&handle, read_back.data(), size, &read), "read back");
+    if (good && (read != size || read_back != file.contents))
+    {
+      ERROR_LOG_FMT(COMMON, "Verification of {} in SD image failed", file.path);
+      good = false;
+    }
+  }
+
+  good = check(f_close(&handle), "close") && good;
+  if (!good)
+  {
+    f_unlink(temp_path.c_str());
+    return false;
+  }
+
+  const auto unlink_error_code = f_unlink(file.path.c_str());
+  if (unlink_error_code != FR_NO_FILE && !check(unlink_error_code, "remove old version of"))
+  {
+    f_unlink(temp_path.c_str());
+    return false;
+  }
+
+  return check(f_rename(temp_path.c_str(), file.path.c_str()), "rename temporary file to");
+}
+
+bool WriteFilesToSDImage(const std::vector<SDImageFile>& files)
+{
+  const std::string image_path = File::GetUserPath(F_WIISDCARDIMAGE_IDX);
+  if (image_path.empty())
+    return false;
+
+  std::lock_guard lk(s_fatfs_mutex);
+  SDCardFatFsCallbacks callbacks;
+  s_callbacks = &callbacks;
+  Common::ScopeGuard callbacks_guard{[] { s_callbacks = nullptr; }};
+
+  File::IOFile image;
+  callbacks.m_image = &image;
+
+  if (!image.Open(image_path, "r+b"))
+  {
+    ERROR_LOG_FMT(COMMON, "Failed to open SD image at {}", image_path);
+    return false;
+  }
+
+  FATFS fs{};
+  const auto mount_error_code = f_mount(&fs, "", 0);
+  if (mount_error_code != FR_OK)
+  {
+    ERROR_LOG_FMT(COMMON, "Failed to mount SD image file system: {}",
+                  FatFsErrorToString(mount_error_code));
+    return false;
+  }
+  Common::ScopeGuard unmount_guard{[] { f_unmount(""); }};
+
+  if (!std::ranges::all_of(files, ReplaceFileInMountedImage))
+    return false;
+
+  unmount_guard.Exit();  // unmount before closing the image
+
+  if (!image.Close())
+  {
+    ERROR_LOG_FMT(COMMON, "Failed to close SD image at {}", image_path);
+    return false;
+  }
+
+  INFO_LOG_FMT(COMMON, "Successfully wrote {} file(s) to SD image at {}", files.size(), image_path);
+  return true;
+}
+
 void RunInFatFsContext(FatFsCallbacks& callbacks, const std::function<void()>& function)
 {
   std::lock_guard lk(s_fatfs_mutex);
