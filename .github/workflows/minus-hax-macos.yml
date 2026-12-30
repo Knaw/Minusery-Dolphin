@@ -1,0 +1,157 @@
+# Builds the Mac app with the Minus Hax tab and replays, for Intel and Apple silicon in one app.
+name: Minus Hax for Mac
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - 'claude/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: minus-hax-macos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dependencies:
+    name: Qt and MoltenVK
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v6
+      - name: Restore Qt
+        id: qt
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/deps
+          key: minus-hax-qt-${{ hashFiles('.github/workflows/scripts/macos/build-dependencies.sh') }}
+      - name: Restore MoltenVK
+        id: moltenvk
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/moltenvk
+          key: minus-hax-moltenvk-${{ hashFiles('Externals/MoltenVK/**') }}
+      - name: Build MoltenVK and Qt
+        env:
+          HAVE_QT: ${{ steps.qt.outputs.cache-hit }}
+          HAVE_MOLTENVK: ${{ steps.moltenvk.outputs.cache-hit }}
+        run: |
+          set -e
+          if [ "$HAVE_MOLTENVK" != true ]; then
+            version="$(sed -nE 's/^.*set\(MOLTENVK_VERSION "([^"]+)".*$/\1/p' Externals/MoltenVK/CMakeLists.txt)"
+            git clone --depth 1 --branch "$version" https://github.com/KhronosGroup/MoltenVK.git ../mvk-build
+            cd ../mvk-build
+            git apply "$GITHUB_WORKSPACE"/Externals/MoltenVK/patches/*.patch
+            ./fetchDependencies --macos
+            make macos
+            mkdir -p ~/moltenvk/lib
+            cp Package/Release/MoltenVK/dynamic/dylib/macOS/libMoltenVK.dylib ~/moltenvk/lib/
+            chmod 755 ~/moltenvk/lib/libMoltenVK.dylib
+            cd "$GITHUB_WORKSPACE"
+          fi
+          if [ "$HAVE_QT" != true ]; then
+            .github/workflows/scripts/macos/build-dependencies.sh
+          fi
+          lipo -info ~/moltenvk/lib/libMoltenVK.dylib ~/deps/lib/libQt6Core.dylib
+      - name: Save Qt
+        if: steps.qt.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/deps
+          key: ${{ steps.qt.outputs.cache-primary-key }}
+      - name: Save MoltenVK
+        if: steps.moltenvk.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/moltenvk
+          key: ${{ steps.moltenvk.outputs.cache-primary-key }}
+
+  build:
+    name: Build (${{ matrix.arch }})
+    needs: dependencies
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-15
+          - arch: x86_64
+            runner: macos-15-intel
+    runs-on: ${{ matrix.runner }}
+    env:
+      CCACHE_BASEDIR: ${{ github.workspace }}
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_COMPRESS: true
+      CCACHE_MAXSIZE: 500M
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+      - name: Install packages
+        env:
+          HOMEBREW_NO_INSTALL_CLEANUP: 1
+          HOMEBREW_NO_ANALYTICS: 1
+          HOMEBREW_NO_AUTO_UPDATE: 1
+        run: brew install ccache ninja || (brew update && brew install ccache ninja)
+      - uses: actions/cache/restore@v4
+        with:
+          path: ~/deps
+          key: minus-hax-qt-${{ hashFiles('.github/workflows/scripts/macos/build-dependencies.sh') }}
+          fail-on-cache-miss: true
+      - uses: actions/cache/restore@v4
+        with:
+          path: ~/moltenvk
+          key: minus-hax-moltenvk-${{ hashFiles('Externals/MoltenVK/**') }}
+          fail-on-cache-miss: true
+      - uses: actions/cache/restore@v4
+        with:
+          path: .ccache
+          key: minus-hax-ccache-${{ matrix.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: minus-hax-ccache-${{ matrix.arch }}-
+      - name: Configure
+        run: |
+          cmake -S . -B build -GNinja \
+            -DCMAKE_OSX_ARCHITECTURES=${{ matrix.arch }} \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 \
+            -DCMAKE_PREFIX_PATH="$HOME/deps;$HOME/moltenvk" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DUSE_BUNDLED_MOLTENVK=OFF \
+            -DMACOS_CODE_SIGNING=OFF \
+            -DPOSTPROCESS_BUNDLE=ON \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON \
+            -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+            -DUSE_SYSTEM_LIBS=OFF \
+            -DUSE_SYSTEM_BZIP2=ON \
+            -DUSE_SYSTEM_CURL=ON \
+            -DUSE_SYSTEM_ICONV=ON \
+            -DENABLE_LLVM=OFF \
+            -DENABLE_AUTOUPDATE=OFF
+      # Keeps going after an error, to show all of them at once.
+      - name: Build
+        run: ninja -C build -k 0 project-plus-dolphin tests
+      - name: Compiler cache
+        if: always()
+        run: ccache -s
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: .ccache
+          key: minus-hax-ccache-${{ matrix.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Test Minus Hax and replays
+        run: build/Binaries/Tests/tests --gtest_filter='Minus*'
+      # PatchAllowlist.VerifyHashes fails in the release this is based on, so this doesn't stop the
+      # build.
+      - name: Test everything
+        continue-on-error: true
+        run: build/Binaries/Tests/tests --gtest_brief=1
+      - name: Pack
+        run: tar -C build/Binaries -cJf app-${{ matrix.arch }}.tar.xz DolphinQt.app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-${{ matrix.arch }}
+          path: app-${{ matrix.arch }}.tar.xz
+          compression-level: 0
+          retention-days: 7

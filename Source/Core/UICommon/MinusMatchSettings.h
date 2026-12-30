@@ -15,7 +15,8 @@
 // Match rules, Special Brawl options, solo turbo and items that the game loads when it starts.
 //
 // They are kept in "Match Settings/Match Settings.txt" next to the program, a list of "Name =
-// value" lines that "Match Settings.bat" uses too. Three Gecko codes are made from it.
+// value" lines that "Match Settings.bat" uses too. Three Gecko codes are made from it. On a Mac
+// without portable.txt next to the app, they are in the user folder instead.
 namespace MinusHax
 {
 enum class MatchSection

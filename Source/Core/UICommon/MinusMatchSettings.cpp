@@ -474,6 +474,13 @@ CodeFile MakeMatchCodes(const MatchSettings& settings)
 
 std::string GetMatchSettingsPath()
 {
-  return File::GetExeDirectory() + "/Match Settings/Match Settings.txt";
+  static constexpr char FILE_PATH[] = "Match Settings/Match Settings.txt";
+#ifdef __APPLE__
+  // Without portable.txt, the app is usually in the Applications folder. Other files don't belong
+  // there, and it may not be writable.
+  if (!File::Exists(File::GetExeDirectory() + "/portable.txt"))
+    return File::GetUserPath(D_USER_IDX) + FILE_PATH;
+#endif
+  return File::GetExeDirectory() + "/" + FILE_PATH;
 }
 }  // namespace MinusHax
