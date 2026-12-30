@@ -4,6 +4,7 @@
 #pragma once
 
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -26,6 +27,11 @@ struct Code
   std::vector<u8> bytes;
   // Offset in the source text of the "!", or of where it would go.
   size_t name_offset = 0;
+  // The last "##### Section #####" comment above the code.
+  std::string section;
+  // Part of the bytes that holds settings, so it can be different in the GCT.
+  size_t data_offset = 0;
+  size_t data_size = 0;
 };
 
 // A GCTRealMate source file made up only of raw "* XXXXXXXX XXXXXXXX" codes. Changing which codes
@@ -39,21 +45,26 @@ public:
   const std::vector<Code>& GetCodes() const { return m_codes; }
 
   void SetEnabled(size_t index, bool enabled);
+  void SetDataRange(size_t index, size_t offset, size_t size);
 
 private:
   std::string m_text;
   std::vector<Code> m_codes;
 };
 
-// Characters the Random button can't pick. The first code in the file does the filtering, and is
-// always on. Every other code is named "Random: Disable <character>".
-struct RandomCharacter
+// Something the Random button doesn't pick while its code is enabled. The main codes in the same
+// file, which do the filtering, have to stay enabled.
+struct RandomToggle
 {
   std::string name;
+  std::string section;
   size_t code_index;
   bool allowed;
 };
-std::vector<RandomCharacter> GetRandomCharacters(const CodeFile& code_file);
+// The names start with these, followed by the name of the character or stage.
+constexpr std::string_view RANDOM_CHARACTER_PREFIX = "Random: Disable ";
+constexpr std::string_view RANDOM_STAGE_PREFIX = "Stage: Disable ";
+std::vector<RandomToggle> GetRandomToggles(const CodeFile& code_file, std::string_view prefix);
 
 enum class CompileError
 {
@@ -73,9 +84,17 @@ struct CompileResult
 
 // Returns gct with the codes of code_file replaced by the ones that are currently enabled.
 CompileResult Compile(std::string_view gct, const CodeFile& code_file);
+CompileResult Compile(std::string_view gct, std::span<const CodeFile> code_files);
 
 std::string GetGCTPath();
-std::string GetRandomSelectPath();
+// Path of a source file of the codes, such as "RandomSelect.asm".
+std::string GetSourcePath(std::string_view file_name);
+
+struct SourceFile
+{
+  std::string file_name;
+  std::string text;
+};
 
 enum class PackageResult
 {
@@ -85,9 +104,10 @@ enum class PackageResult
   FolderWriteFailed,
 };
 
-// Puts the GCT and the source file on the virtual SD card and in the SD sync folder. The GCT being
+// Puts the GCT and the source files on the virtual SD card and in the SD sync folder. The GCT being
 // replaced is kept in the Backup folder. Must not be called while emulation is running.
-PackageResult Package(const std::string& gct, const CodeFile& code_file);
+PackageResult Package(const std::string& gct, std::span<const SourceFile> source_files);
 
-bool SaveCodeFile(const CodeFile& code_file, const std::string& path);
+// Creates the folder if needed. The old file is kept if this fails.
+bool SaveTextFile(const std::string& path, std::string_view text);
 }  // namespace MinusHax

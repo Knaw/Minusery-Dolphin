@@ -3,19 +3,16 @@
 
 #include "DolphinQt/Settings/MinusHaxPane.h"
 
-#include <algorithm>
 #include <future>
-#include <numeric>
 #include <string>
+#include <utility>
 
-#include <QCheckBox>
 #include <QDir>
-#include <QGridLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPushButton>
-#include <QSignalBlocker>
+#include <QTabWidget>
 #include <QVBoxLayout>
 
 #include "Common/FileUtil.h"
@@ -28,11 +25,17 @@
 #include "DolphinQt/QtUtils/ModalMessageBox.h"
 #include "DolphinQt/QtUtils/NonDefaultQPushButton.h"
 #include "DolphinQt/QtUtils/ParallelProgressDialog.h"
+#include "DolphinQt/QtUtils/WrapInScrollArea.h"
 #include "DolphinQt/Settings.h"
+#include "DolphinQt/Settings/MinusHaxSections.h"
+
+#include "UICommon/MinusMatchSettings.h"
 
 namespace
 {
-constexpr int CHARACTER_COLUMNS = 4;
+constexpr char RANDOM_SELECT_FILE[] = "RandomSelect.asm";
+constexpr char STAGE_SELECT_FILE[] = "StageSelect.asm";
+constexpr char MATCH_SETTINGS_FILE[] = "MatchSettings.asm";
 
 QString NativePath(const std::string& path)
 {
@@ -43,10 +46,8 @@ QString NativePath(const std::string& path)
 MinusHaxPane::MinusHaxPane(QWidget* parent) : QWidget(parent)
 {
   auto* const main_layout = new QVBoxLayout{this};
-  CreateRandomCharacterSection(main_layout);
+  CreateSections(main_layout);
   CreateReplaySection(main_layout);
-  // New sections go here.
-  main_layout->addStretch(1);
   CreateCompileSection(main_layout);
 
   connect(&Settings::Instance(), &Settings::EmulationStateChanged, this,
@@ -61,37 +62,35 @@ void MinusHaxPane::showEvent(QShowEvent* event)
   Reload();
 }
 
-void MinusHaxPane::CreateRandomCharacterSection(QVBoxLayout* main_layout)
+void MinusHaxPane::CreateSections(QVBoxLayout* main_layout)
 {
-  auto* const group = new QGroupBox{tr("Random Character Toggle")};
-  main_layout->addWidget(group);
-  auto* const layout = new QVBoxLayout{group};
+  m_characters = new RandomPoolSection(
+      MinusHax::GetSourcePath(RANDOM_SELECT_FILE), MinusHax::RANDOM_CHARACTER_PREFIX,
+      {tr("Random only picks the characters that are checked. Unchecked characters stay on the "
+          "roster and can still be picked by hand."),
+       tr("%1 of %2 characters in the random pool"),
+       tr("With every character unchecked, Random picks from the full roster.")});
+  m_stages = new RandomPoolSection(
+      MinusHax::GetSourcePath(STAGE_SELECT_FILE), MinusHax::RANDOM_STAGE_PREFIX,
+      {tr("Random only picks the stages that are checked. Unchecked stages stay on the stage "
+          "select screen and can still be picked by hand. This replaces the game's own Random "
+          "Stage Switch each time the game starts."),
+       tr("%1 of %2 stages in the random pool"),
+       tr("With every stage unchecked, Random picks from all of them.")});
+  m_match_settings = new MatchSettingsSection(this);
 
-  auto* const description =
-      new QLabel{tr("Random only picks the characters that are checked. Unchecked characters stay "
-                    "on the roster and can still be picked by hand.")};
-  description->setWordWrap(true);
-  layout->addWidget(description);
+  // New sections go here.
+  auto* const tabs = new QTabWidget;
+  tabs->addTab(GetWrappedWidget(m_characters), tr("Random Characters"));
+  tabs->addTab(GetWrappedWidget(m_stages), tr("Random Stages"));
+  tabs->addTab(GetWrappedWidget(m_match_settings->GetRulesPage()), tr("Rules"));
+  tabs->addTab(GetWrappedWidget(m_match_settings->GetItemsPage()), tr("Items"));
+  main_layout->addWidget(tabs, 1);
 
-  m_random_grid = new QGridLayout;
-  layout->addLayout(m_random_grid);
-
-  m_random_status = new QLabel;
-  m_random_status->setWordWrap(true);
-  m_random_status->setTextInteractionFlags(Qt::TextSelectableByMouse);
-  m_random_allow_all = new NonDefaultQPushButton(tr("Check All"));
-  m_random_allow_none = new NonDefaultQPushButton(tr("Uncheck All"));
-
-  auto* const bottom_layout = new QHBoxLayout;
-  bottom_layout->addWidget(m_random_status, 1);
-  bottom_layout->addWidget(m_random_allow_all);
-  bottom_layout->addWidget(m_random_allow_none);
-  layout->addLayout(bottom_layout);
-
-  connect(m_random_allow_all, &QPushButton::clicked, this,
-          [this] { SetAllCharactersAllowed(true); });
-  connect(m_random_allow_none, &QPushButton::clicked, this,
-          [this] { SetAllCharactersAllowed(false); });
+  connect(m_characters, &RandomPoolSection::Changed, this, &MinusHaxPane::UpdateCompileSection);
+  connect(m_stages, &RandomPoolSection::Changed, this, &MinusHaxPane::UpdateCompileSection);
+  connect(m_match_settings, &MatchSettingsSection::Changed, this,
+          &MinusHaxPane::UpdateCompileSection);
 }
 
 void MinusHaxPane::CreateReplaySection(QVBoxLayout* main_layout)
@@ -132,122 +131,60 @@ void MinusHaxPane::CreateCompileSection(QVBoxLayout* main_layout)
 
 void MinusHaxPane::Reload()
 {
-  m_random_select.reset();
-  m_random_characters.clear();
-
-  std::string text;
-  if (File::ReadFileToString(MinusHax::GetRandomSelectPath(), text))
-    m_random_select = MinusHax::CodeFile::Parse(std::move(text));
-  if (m_random_select)
-    m_random_characters = MinusHax::GetRandomCharacters(*m_random_select);
-
-  RebuildCheckboxes();
-  UpdateRandomCharacterSection();
+  m_characters->Reload();
+  m_stages->Reload();
+  m_match_settings->Reload();
   UpdateCompileSection();
 }
 
-void MinusHaxPane::RebuildCheckboxes()
+QString MinusHaxPane::GetProblem() const
 {
-  // Usually only the check marks can have changed.
-  if (m_random_checkboxes.size() != m_random_characters.size())
+  for (const QString& problem :
+       {m_characters->GetProblem(), m_stages->GetProblem(), m_match_settings->GetProblem()})
   {
-    for (QCheckBox* const checkbox : m_random_checkboxes)
-      delete checkbox;
-    m_random_checkboxes.clear();
-
-    // Fill the grid column by column, so that the names read alphabetically from top to bottom.
-    const int count = static_cast<int>(m_random_characters.size());
-    const int rows = (count + CHARACTER_COLUMNS - 1) / CHARACTER_COLUMNS;
-    for (int i = 0; i < count; ++i)
-    {
-      auto* const checkbox = new QCheckBox;
-      m_random_grid->addWidget(checkbox, i % rows, i / rows);
-      m_random_checkboxes.push_back(checkbox);
-      connect(checkbox, &QCheckBox::toggled, this,
-              [this, i](bool checked) { SetCharactersAllowed({static_cast<size_t>(i)}, checked); });
-    }
+    if (!problem.isEmpty())
+      return problem;
   }
-
-  for (size_t i = 0; i < m_random_characters.size(); ++i)
-  {
-    // A single & would turn the next character into a keyboard shortcut.
-    m_random_checkboxes[i]->setText(QString::fromStdString(m_random_characters[i].name)
-                                        .replace(QLatin1Char{'&'}, QStringLiteral("&&")));
-  }
+  return {};
 }
 
-void MinusHaxPane::SetAllCharactersAllowed(bool allowed)
+std::vector<MinusHax::CodeFile> MinusHaxPane::GetCodeFiles() const
 {
-  std::vector<size_t> indices(m_random_characters.size());
-  std::iota(indices.begin(), indices.end(), size_t{0});
-  SetCharactersAllowed(indices, allowed);
+  std::vector<MinusHax::CodeFile> code_files;
+  if (m_characters->GetCodeFile())
+    code_files.push_back(*m_characters->GetCodeFile());
+  if (m_stages->GetCodeFile())
+    code_files.push_back(*m_stages->GetCodeFile());
+  if (m_match_settings->GetSettings())
+    code_files.push_back(MinusHax::MakeMatchCodes(*m_match_settings->GetSettings()));
+  return code_files;
 }
 
-void MinusHaxPane::SetCharactersAllowed(const std::vector<size_t>& character_indices, bool allowed)
+std::vector<MinusHax::SourceFile> MinusHaxPane::GetSourceFiles() const
 {
-  if (!m_random_select)
-    return;
-
-  MinusHax::CodeFile edited = *m_random_select;
-  for (const size_t i : character_indices)
-    edited.SetEnabled(m_random_characters[i].code_index, !allowed);
-
-  if (MinusHax::SaveCodeFile(edited, MinusHax::GetRandomSelectPath()))
+  std::vector<MinusHax::SourceFile> source_files;
+  if (m_characters->GetCodeFile())
+    source_files.push_back({RANDOM_SELECT_FILE, m_characters->GetCodeFile()->GetText()});
+  if (m_stages->GetCodeFile())
+    source_files.push_back({STAGE_SELECT_FILE, m_stages->GetCodeFile()->GetText()});
+  if (m_match_settings->GetSettings())
   {
-    m_random_select = std::move(edited);
-    m_random_characters = MinusHax::GetRandomCharacters(*m_random_select);
+    source_files.push_back({MATCH_SETTINGS_FILE,
+                            MinusHax::MakeMatchCodes(*m_match_settings->GetSettings()).GetText()});
   }
-  else
-  {
-    ModalMessageBox::warning(
-        this, tr("Minus Hax"),
-        tr("Could not save %1.").arg(NativePath(MinusHax::GetRandomSelectPath())));
-  }
-
-  UpdateRandomCharacterSection();
-  UpdateCompileSection();
-}
-
-void MinusHaxPane::UpdateRandomCharacterSection()
-{
-  const size_t total = m_random_characters.size();
-  const size_t allowed = static_cast<size_t>(
-      std::ranges::count_if(m_random_characters, &MinusHax::RandomCharacter::allowed));
-
-  for (size_t i = 0; i < m_random_checkboxes.size(); ++i)
-  {
-    const QSignalBlocker blocker{m_random_checkboxes[i]};
-    m_random_checkboxes[i]->setChecked(m_random_characters[i].allowed);
-  }
-
-  m_random_allow_all->setEnabled(allowed != total);
-  m_random_allow_none->setEnabled(allowed != 0);
-
-  if (total == 0)
-  {
-    m_random_status->setText(tr("No random character codes found. This section needs %1.")
-                                 .arg(NativePath(MinusHax::GetRandomSelectPath())));
-  }
-  else if (allowed == 0)
-  {
-    m_random_status->setText(
-        tr("With every character unchecked, Random picks from the full roster."));
-  }
-  else
-  {
-    m_random_status->setText(tr("%1 of %2 characters in the random pool").arg(allowed).arg(total));
-  }
+  return source_files;
 }
 
 void MinusHaxPane::UpdateCompileSection()
 {
   const bool running = !Core::IsUninitialized(Core::System::GetInstance());
-  m_compile_button->setEnabled(m_random_select && !running);
+  const QString problem = GetProblem();
+  m_compile_button->setEnabled(problem.isEmpty() && !running);
 
   std::string gct;
-  if (!m_random_select)
+  if (!problem.isEmpty())
   {
-    m_compile_status->clear();
+    m_compile_status->setText(problem);
   }
   else if (running)
   {
@@ -260,7 +197,7 @@ void MinusHaxPane::UpdateCompileSection()
   }
   else
   {
-    const MinusHax::CompileResult result = MinusHax::Compile(gct, *m_random_select);
+    const MinusHax::CompileResult result = MinusHax::Compile(gct, GetCodeFiles());
     const bool up_to_date = !result.error && result.gct == gct;
     m_compile_status->setText(up_to_date ? tr("RSBE01.GCT already has these settings.") :
                                            tr("You have changes that are not in RSBE01.GCT yet."));
@@ -269,7 +206,7 @@ void MinusHaxPane::UpdateCompileSection()
 
 void MinusHaxPane::CompileAndPackage()
 {
-  // The file could have been changed by something else since it was last read.
+  // The files could have been changed by something else since they were last read.
   Reload();
   if (!m_compile_button->isEnabled())
     return;
@@ -278,7 +215,7 @@ void MinusHaxPane::CompileAndPackage()
   if (!File::ReadFileToString(MinusHax::GetGCTPath(), gct))
     return;
 
-  const MinusHax::CompileResult compiled = MinusHax::Compile(gct, *m_random_select);
+  const MinusHax::CompileResult compiled = MinusHax::Compile(gct, GetCodeFiles());
   if (compiled.error)
   {
     QString reason;
@@ -303,8 +240,8 @@ void MinusHaxPane::CompileAndPackage()
   ParallelProgressDialog progress_dialog(tr("Packaging RSBE01.GCT..."), QString{}, 0, 0, this);
   progress_dialog.GetRaw()->setWindowModality(Qt::WindowModal);
   progress_dialog.GetRaw()->setWindowTitle(tr("Progress"));
-  auto future = std::async(std::launch::async, [&] {
-    const MinusHax::PackageResult result = MinusHax::Package(compiled.gct, *m_random_select);
+  auto future = std::async(std::launch::async, [&, source_files = GetSourceFiles()] {
+    const MinusHax::PackageResult result = MinusHax::Package(compiled.gct, source_files);
     progress_dialog.Reset();
     return result;
   });
@@ -339,7 +276,8 @@ void MinusHaxPane::CompileAndPackage()
   case MinusHax::PackageResult::FolderWriteFailed:
     ModalMessageBox::critical(
         this, tr("Minus Hax"),
-        tr("Could not back up or replace %1.").arg(NativePath(MinusHax::GetGCTPath())));
+        tr("Could not back up or replace %1, or the source files of its codes.")
+            .arg(NativePath(MinusHax::GetGCTPath())));
     break;
   }
 }

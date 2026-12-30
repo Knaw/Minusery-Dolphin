@@ -204,7 +204,8 @@ SettingsWindow::SettingsWindow(MainWindow* parent) : StackedSettingsWindow{paren
   AddWrappedPane(new TriforcePane, tr("Triforce"));
   AddWrappedPane(new AdvancedPane, tr("Advanced"));
   auto* const minus_hax_pane = new MinusHaxPane;
-  AddWrappedPane(minus_hax_pane, tr("Minus Hax"));
+  // Only its pages scroll, so that the button at the bottom is always visible.
+  AddPane(minus_hax_pane, tr("Minus Hax"));
   connect(minus_hax_pane, &MinusHaxPane::ShowReplays, parent, &MainWindow::ShowMinusReplays);
 
   OnDoneCreatingPanes();

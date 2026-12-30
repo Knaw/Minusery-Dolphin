@@ -11,6 +11,7 @@
 #include "Common/FatFsUtil.h"
 #include "Common/FileUtil.h"
 #include "UICommon/MinusHax.h"
+#include "UICommon/MinusMatchSettings.h"
 #include "UICommon/UICommon.h"
 
 namespace
@@ -59,7 +60,7 @@ TEST(MinusHax, ParsesSource)
   EXPECT_TRUE(code_file.GetCodes()[0].enabled);
   EXPECT_EQ(code_file.GetCodes()[0].bytes.size(), 16u);
 
-  const auto characters = MinusHax::GetRandomCharacters(code_file);
+  const auto characters = MinusHax::GetRandomToggles(code_file, MinusHax::RANDOM_CHARACTER_PREFIX);
   ASSERT_EQ(characters.size(), 3u);
   EXPECT_EQ(characters[0].name, "Bowser");
   EXPECT_TRUE(characters[0].allowed);
@@ -67,6 +68,29 @@ TEST(MinusHax, ParsesSource)
   EXPECT_FALSE(characters[1].allowed);
   EXPECT_EQ(characters[2].name, "Yoshi");
   EXPECT_TRUE(characters[2].allowed);
+}
+
+TEST(MinusHax, FindsSections)
+{
+  const auto code_file = MinusHax::CodeFile::Parse("##########\n"
+                                                   "# Not a section\n"
+                                                   "##########\n"
+                                                   "Main\n* 04000000 00000001\n"
+                                                   "##### Page 1 #####\n"
+                                                   "!Stage: Disable A\n* 04000000 00000002\n"
+                                                   "# (note)\n"
+                                                   "Stage: Disable B\n* 04000000 00000003\n"
+                                                   "##### Page 2 #####\n"
+                                                   "!Stage: Disable C\n* 04000000 00000004\n");
+  ASSERT_TRUE(code_file);
+  const auto stages = MinusHax::GetRandomToggles(*code_file, MinusHax::RANDOM_STAGE_PREFIX);
+  ASSERT_EQ(stages.size(), 3u);
+  EXPECT_EQ(code_file->GetCodes()[0].section, "");
+  EXPECT_EQ(stages[0].section, "Page 1");
+  EXPECT_EQ(stages[1].section, "Page 1");
+  EXPECT_EQ(stages[1].name, "B");
+  EXPECT_FALSE(stages[1].allowed);
+  EXPECT_EQ(stages[2].section, "Page 2");
 }
 
 TEST(MinusHax, RejectsUnsupportedSource)
@@ -155,6 +179,151 @@ TEST(MinusHax, CompileErrors)
             CompileError::TooLarge);
 }
 
+TEST(MinusHax, MatchSettingsDefaults)
+{
+  const auto settings = MinusHax::MatchSettings::Defaults();
+  EXPECT_EQ(settings.Get("Match type"), 1);
+  EXPECT_EQ(settings.Get("Stocks"), 4);
+  EXPECT_EQ(settings.Get("Damage ratio"), 10);
+  EXPECT_EQ(settings.Get("Status"), 1);
+
+  const auto codes = MinusHax::MakeMatchCodes(settings);
+  ASSERT_EQ(codes.GetCodes().size(), 3u);
+  // The data that Match Settings.bat makes from its default settings
+  const std::vector<u8> expected{0x01, 0x02, 0x04, 0x02, 0x0A, 0x00, 0x08, 0x01, 0x01, 0x00,
+                                 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00,
+                                 0x00, 0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+  const auto& bytes = codes.GetCodes()[0].bytes;
+  EXPECT_EQ(std::vector<u8>(bytes.begin() + 12, bytes.begin() + 40), expected);
+  EXPECT_EQ(codes.GetCodes()[1].bytes[11], 7);
+  EXPECT_EQ(codes.GetCodes()[2].bytes[11], 7);
+}
+
+TEST(MinusHax, MatchSettingsEveryValueSurvivesTheFile)
+{
+  const auto options = MinusHax::GetMatchOptions();
+  for (size_t i = 0; i < options.size(); ++i)
+  {
+    std::vector<int> values;
+    for (const auto& choice : options[i].choices)
+      values.push_back(choice.value);
+    if (values.empty())
+    {
+      for (int value = options[i].minimum; value <= options[i].maximum; ++value)
+        values.push_back(value);
+    }
+
+    auto settings = MinusHax::MatchSettings::Defaults();
+    const std::string original = settings.GetText();
+    for (const int value : values)
+    {
+      settings.Set(i, value);
+      const auto reparsed = MinusHax::MatchSettings::Parse(settings.GetText());
+      ASSERT_TRUE(reparsed) << reparsed.error();
+      for (size_t j = 0; j < options.size(); ++j)
+      {
+        EXPECT_EQ(reparsed->Get(j), settings.Get(j)) << options[j].name;
+        if (i != j)
+        {
+          EXPECT_EQ(reparsed->Get(j), MinusHax::MatchSettings::Defaults().Get(j));
+        }
+      }
+    }
+    settings.SetToDefault(i);
+    // A longer value moves the note, so only that line can differ.
+    if (options[i].name != "Solo turbo" && options[i].name != "Stage choice" &&
+        options[i].name != "Stamina type")
+    {
+      EXPECT_EQ(settings.GetText(), original) << options[i].name;
+    }
+  }
+}
+
+TEST(MinusHax, MatchSettingsAcceptsHandEditedFile)
+{
+  std::string text = MinusHax::MatchSettings::Defaults().GetText();
+  const auto replace = [&text](std::string_view from, std::string_view to) {
+    const size_t position = text.find(from);
+    ASSERT_NE(position, std::string::npos);
+    text.replace(position, from.size(), to);
+  };
+  replace("Stocks             = 4         # 1 to 99", "stocks=12");
+  replace("= choose  ", "=  LOSER\xE2\x80\x99S   pick");
+  replace("= 1.0", "= 1,5");
+  replace("= 2  ", "= None");
+  replace("Lip's Stick        = on", "Lip\xE2\x80\x99s Stick\t= off");
+  text = "\xEF\xBB\xBF" + text;
+
+  auto settings = MinusHax::MatchSettings::Parse(text);
+  ASSERT_TRUE(settings) << settings.error();
+  EXPECT_EQ(settings->Get("Stocks"), 12);
+  EXPECT_EQ(settings->Get("Stage choice"), 4);
+  EXPECT_EQ(settings->Get("Damage ratio"), 15);
+  EXPECT_EQ(settings->Get("Time limit"), 0);
+  EXPECT_EQ(settings->Get("Lip's Stick"), 0);
+
+  settings->Set(MinusHax::FindMatchOption("Stocks"), 3);
+  replace("stocks=12", "stocks=3");
+  EXPECT_EQ(settings->GetText(), text);
+}
+
+TEST(MinusHax, MatchSettingsErrors)
+{
+  const std::string text = MinusHax::MatchSettings::Defaults().GetText();
+  const auto error = [&text](std::string_view from, std::string_view to) {
+    std::string edited = text;
+    edited.replace(edited.find(from), from.size(), to);
+    const auto result = MinusHax::MatchSettings::Parse(edited);
+    return result ? std::string{} : result.error();
+  };
+  EXPECT_EQ(error("= 4  ", "= 0  "), "Line 12: Stocks can't be \"0\".");
+  EXPECT_EQ(error("= 4  ", "= 100"), "Line 12: Stocks can't be \"100\".");
+  EXPECT_EQ(error("= 4  ", "= none "), "Line 12: Stocks can't be \"none\".");
+  EXPECT_EQ(error("= 4  ", "=    "), "Line 12: Stocks can't be \"\".");
+  EXPECT_EQ(error("= 1.0", "= 2.1"), "Line 15: Damage ratio can't be \"2.1\".");
+  EXPECT_EQ(error("Stocks             =", "Stonks ="), "Line 12 is not a setting: Stonks = 4");
+  EXPECT_EQ(error("Pause ", "Stocks"), "Line 19: Stocks is in the file twice.");
+  EXPECT_EQ(error("Stocks", "#"), "Stocks is missing.");
+  EXPECT_EQ(MinusHax::MatchSettings::Parse("").error(), "Match type is missing.");
+}
+
+TEST(MinusHax, CompileReplacesMatchSettings)
+{
+  auto settings = MinusHax::MatchSettings::Defaults();
+  const std::vector<MinusHax::CodeFile> before{ParseSource(), MinusHax::MakeMatchCodes(settings)};
+  settings.Set(MinusHax::FindMatchOption("Stocks"), 3);
+  settings.Set(MinusHax::FindMatchOption("Mode"), 2);
+  settings.Set(MinusHax::FindMatchOption("Stamina type"), 3);
+  settings.Set(MinusHax::FindMatchOption("Solo turbo"), 1);
+  settings.Set(MinusHax::FindMatchOption("Smash Ball"), 0);
+  settings.Set(MinusHax::FindMatchOption("Screw Attack"), 0);
+  const std::vector<MinusHax::CodeFile> after{ParseSource(), MinusHax::MakeMatchCodes(settings)};
+
+  const auto first = MinusHax::Compile(GCT({0x04000000, 0x12345678}), before);
+  ASSERT_FALSE(first.error);
+  EXPECT_EQ(MinusHax::Compile(first.gct, before).gct, first.gct);
+  const auto second = MinusHax::Compile(first.gct, after);
+  ASSERT_FALSE(second.error);
+  ASSERT_EQ(second.gct.size(), first.gct.size());
+
+  std::vector<std::pair<int, int>> changes;
+  for (size_t i = 0; i < first.gct.size(); ++i)
+  {
+    if (first.gct[i] != second.gct[i])
+      changes.emplace_back(static_cast<u8>(first.gct[i]), static_cast<u8>(second.gct[i]));
+  }
+  // Stocks, stamina type, mode, both ends of the item mask, and both solo codes
+  const std::vector<std::pair<int, int>> expected{{4, 3},       {0, 3}, {0, 2}, {1, 0},
+                                                  {0xFF, 0xFE}, {7, 3}, {7, 3}};
+  EXPECT_EQ(changes, expected);
+  EXPECT_EQ(MinusHax::Compile(second.gct, before).gct, first.gct);
+
+  // A different code at the same address isn't replaced.
+  std::string other = first.gct;
+  other[other.size() - 9] ^= 1;
+  EXPECT_EQ(MinusHax::Compile(other, before).error, MinusHax::CompileError::ConflictingCode);
+}
+
 TEST(MinusHax, PackageReplacesOnlyItsFiles)
 {
   const std::string user_dir = File::CreateTempDir();
@@ -167,14 +336,20 @@ TEST(MinusHax, PackageReplacesOnlyItsFiles)
   auto code_file = ParseSource();
 
   ASSERT_TRUE(File::CreateFullPath(other_path));
-  ASSERT_TRUE(File::CreateFullPath(MinusHax::GetRandomSelectPath()));
+  ASSERT_TRUE(File::CreateFullPath(MinusHax::GetSourcePath("RandomSelect.asm")));
   ASSERT_TRUE(File::CreateFullPath(File::GetUserPath(F_WIISDCARDIMAGE_IDX)));
   ASSERT_TRUE(File::WriteStringToFile(other_path, "before"));
   ASSERT_TRUE(File::WriteStringToFile(MinusHax::GetGCTPath(), old_gct));
-  ASSERT_TRUE(MinusHax::SaveCodeFile(code_file, MinusHax::GetRandomSelectPath()));
+  ASSERT_TRUE(
+      MinusHax::SaveTextFile(MinusHax::GetSourcePath("RandomSelect.asm"), code_file.GetText()));
 
   const std::string new_gct = MinusHax::Compile(old_gct, code_file).gct;
-  EXPECT_EQ(MinusHax::Package(new_gct, code_file), MinusHax::PackageResult::SDImageMissing);
+  const auto package = [&] {
+    const std::vector<MinusHax::SourceFile> source_files{{"RandomSelect.asm", code_file.GetText()},
+                                                         {"New.asm", "Only made for the SD card"}};
+    return MinusHax::Package(new_gct, source_files);
+  };
+  EXPECT_EQ(package(), MinusHax::PackageResult::SDImageMissing);
 
   const auto not_cancelled = [] { return false; };
   ASSERT_TRUE(Common::SyncSDFolderToSDImage(not_cancelled, false));
@@ -182,7 +357,7 @@ TEST(MinusHax, PackageReplacesOnlyItsFiles)
   // Only on the SD card from here on, like a stage that was made in the game.
   ASSERT_TRUE(File::Delete(other_path));
   code_file.SetEnabled(1, true);
-  ASSERT_EQ(MinusHax::Package(new_gct, code_file), MinusHax::PackageResult::Success);
+  ASSERT_EQ(package(), MinusHax::PackageResult::Success);
 
   std::string contents;
   EXPECT_TRUE(File::ReadFileToString(MinusHax::GetGCTPath(), contents));
@@ -194,8 +369,10 @@ TEST(MinusHax, PackageReplacesOnlyItsFiles)
   ASSERT_TRUE(Common::SyncSDImageToSDFolder(not_cancelled));
   EXPECT_TRUE(File::ReadFileToString(MinusHax::GetGCTPath(), contents));
   EXPECT_EQ(contents, new_gct);
-  EXPECT_TRUE(File::ReadFileToString(MinusHax::GetRandomSelectPath(), contents));
+  EXPECT_TRUE(File::ReadFileToString(MinusHax::GetSourcePath("RandomSelect.asm"), contents));
   EXPECT_EQ(contents, code_file.GetText());
+  EXPECT_TRUE(File::ReadFileToString(MinusHax::GetSourcePath("New.asm"), contents));
+  EXPECT_EQ(contents, "Only made for the SD card");
   EXPECT_TRUE(File::ReadFileToString(other_path, contents));
   EXPECT_EQ(contents, "before");
 

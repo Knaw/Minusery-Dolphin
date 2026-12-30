@@ -11,6 +11,8 @@ add_library(uicommon
   GameFileCache.h
   MinusHax.cpp
   MinusHax.h
+  MinusMatchSettings.cpp
+  MinusMatchSettings.h
   NetPlayIndex.cpp
   NetPlayIndex.h
   ResourcePack/Manager.cpp

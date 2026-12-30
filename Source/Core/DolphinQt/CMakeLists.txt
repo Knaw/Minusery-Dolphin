@@ -401,6 +401,8 @@ add_executable(project-plus-dolphin
   Settings/InterfacePane.h
   Settings/MinusHaxPane.cpp
   Settings/MinusHaxPane.h
+  Settings/MinusHaxSections.cpp
+  Settings/MinusHaxSections.h
   Settings/OnScreenDisplayPane.cpp
   Settings/OnScreenDisplayPane.h
   Settings/PathPane.cpp

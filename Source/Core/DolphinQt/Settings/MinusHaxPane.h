@@ -3,22 +3,20 @@
 
 #pragma once
 
-#include <optional>
 #include <vector>
 
 #include <QWidget>
 
 #include "UICommon/MinusHax.h"
 
-class QCheckBox;
-class QGridLayout;
-class QGroupBox;
+class MatchSettingsSection;
 class QLabel;
 class QPushButton;
 class QVBoxLayout;
+class RandomPoolSection;
 
-// Settings for Brawl Minus itself, as opposed to Dolphin. Each section edits a Gecko code source
-// file in the SD sync folder, and the button at the bottom puts the result into the game.
+// Settings for Brawl Minus itself, as opposed to Dolphin. Each section edits the settings of some
+// Gecko codes, and the button at the bottom puts the result into the game.
 class MinusHaxPane final : public QWidget
 {
   Q_OBJECT
@@ -32,28 +30,22 @@ protected:
   void showEvent(QShowEvent* event) override;
 
 private:
-  void CreateRandomCharacterSection(QVBoxLayout* main_layout);
+  void CreateSections(QVBoxLayout* main_layout);
   void CreateReplaySection(QVBoxLayout* main_layout);
   void CreateCompileSection(QVBoxLayout* main_layout);
 
-  // Reads the source file again, in case it was edited or the SD card was unpacked.
   void Reload();
-  void RebuildCheckboxes();
-  void SetCharactersAllowed(const std::vector<size_t>& character_indices, bool allowed);
-  void SetAllCharactersAllowed(bool allowed);
-
-  void UpdateRandomCharacterSection();
   void UpdateCompileSection();
   void CompileAndPackage();
 
-  std::optional<MinusHax::CodeFile> m_random_select;
-  std::vector<MinusHax::RandomCharacter> m_random_characters;
+  // Returns the problem that keeps the sections from being compiled, if there is one.
+  QString GetProblem() const;
+  std::vector<MinusHax::CodeFile> GetCodeFiles() const;
+  std::vector<MinusHax::SourceFile> GetSourceFiles() const;
 
-  QLabel* m_random_status;
-  QGridLayout* m_random_grid;
-  std::vector<QCheckBox*> m_random_checkboxes;
-  QPushButton* m_random_allow_all;
-  QPushButton* m_random_allow_none;
+  RandomPoolSection* m_characters;
+  RandomPoolSection* m_stages;
+  MatchSettingsSection* m_match_settings;
 
   QLabel* m_compile_status;
   QPushButton* m_compile_button;

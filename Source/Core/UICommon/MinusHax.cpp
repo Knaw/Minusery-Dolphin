@@ -21,18 +21,26 @@ constexpr size_t LINE_SIZE = 8;
 constexpr std::string_view GCT_HEADER{"\x00\xD0\xC0\xDE\x00\xD0\xC0\xDE", LINE_SIZE};
 constexpr std::string_view GCT_FOOTER{"\xF0\x00\x00\x00\x00\x00\x00\x00", LINE_SIZE};
 
-// Minus loads the GCT at 0x80566528 (codeliststart in gc.txt). The random select codes keep their
-// table of disabled characters at 0x8057FE00, near the end of that area.
-constexpr size_t MAX_GCT_SIZE = 0x8057FE00 - 0x80566528;
-
-constexpr std::string_view RANDOM_DISABLE_PREFIX = "Random: Disable ";
+// Minus loads the GCT at 0x80566528 (codeliststart in gc.txt). The random stage codes keep their
+// table at 0x8057FC00, near the end of that area, and the random character codes at 0x8057FE00.
+constexpr size_t MAX_GCT_SIZE = 0x8057FC00 - 0x80566528;
 
 constexpr char SD_GCT_PATH[] = "Minusery/RSBE01.GCT";
-constexpr char SD_RANDOM_SELECT_PATH[] = "Minusery/Source/codes/Extras/RandomSelect.asm";
+constexpr char SD_SOURCE_FOLDER[] = "Minusery/Source/codes/Extras/";
 
 std::string_view AsStringView(const std::vector<u8>& bytes)
 {
   return {reinterpret_cast<const char*>(bytes.data()), bytes.size()};
+}
+
+// Compares everything but the settings inside the code.
+bool IsSameCode(const Code& code, std::string_view other)
+{
+  const std::string_view bytes = AsStringView(code.bytes);
+  const size_t data_end = code.data_offset + code.data_size;
+  return other.size() == bytes.size() &&
+         other.substr(0, code.data_offset) == bytes.substr(0, code.data_offset) &&
+         other.substr(data_end) == bytes.substr(data_end);
 }
 
 // Parses "* XXXXXXXX XXXXXXXX".
@@ -120,6 +128,7 @@ std::optional<CodeFile> CodeFile::Parse(std::string text)
   CodeFile result;
   result.m_text = std::move(text);
 
+  std::string section;
   size_t line_start = 0;
   while (line_start < result.m_text.size())
   {
@@ -133,11 +142,18 @@ std::optional<CodeFile> CodeFile::Parse(std::string text)
       if (result.m_codes.empty() || !ParseHexLine(line, &result.m_codes.back().bytes))
         return std::nullopt;
     }
+    else if (line.starts_with("#####"))
+    {
+      const size_t first = line.find_first_not_of("# ");
+      if (first != std::string_view::npos)
+        section = line.substr(first, line.find_last_not_of("# ") + 1 - first);
+    }
     else if (!line.empty() && !line.starts_with('#'))
     {
       Code& code = result.m_codes.emplace_back();
       code.enabled = !line.starts_with('!');
       code.name = StripWhitespace(line.substr(code.enabled ? 0 : 1));
+      code.section = section;
       code.name_offset = static_cast<size_t>(line.data() - result.m_text.data());
     }
 
@@ -174,15 +190,22 @@ void CodeFile::SetEnabled(size_t index, bool enabled)
   }
 }
 
-std::vector<RandomCharacter> GetRandomCharacters(const CodeFile& code_file)
+void CodeFile::SetDataRange(size_t index, size_t offset, size_t size)
 {
-  std::vector<RandomCharacter> result;
+  m_codes[index].data_offset = offset;
+  m_codes[index].data_size = size;
+}
+
+std::vector<RandomToggle> GetRandomToggles(const CodeFile& code_file, std::string_view prefix)
+{
+  std::vector<RandomToggle> result;
   const std::vector<Code>& codes = code_file.GetCodes();
   for (size_t i = 0; i < codes.size(); ++i)
   {
-    if (codes[i].name.starts_with(RANDOM_DISABLE_PREFIX))
+    if (codes[i].name.starts_with(prefix))
     {
-      result.push_back({codes[i].name.substr(RANDOM_DISABLE_PREFIX.size()), i, !codes[i].enabled});
+      result.push_back(
+          {codes[i].name.substr(prefix.size()), codes[i].section, i, !codes[i].enabled});
     }
   }
   return result;
@@ -212,9 +235,7 @@ CompileResult Compile(std::string_view gct, const CodeFile& code_file)
       return {{}, CompileError::InvalidGCT};
 
     const std::string_view current = rest.substr(0, length);
-    const auto is_current = [current](const Code& code) {
-      return AsStringView(code.bytes) == current;
-    };
+    const auto is_current = [current](const Code& code) { return IsSameCode(code, current); };
     const auto has_same_target = [current](const Code& code) {
       return AsStringView(code.bytes).substr(0, 4) == current.substr(0, 4);
     };
@@ -249,17 +270,29 @@ CompileResult Compile(std::string_view gct, const CodeFile& code_file)
   return {std::move(output), std::nullopt};
 }
 
+CompileResult Compile(std::string_view gct, std::span<const CodeFile> code_files)
+{
+  CompileResult result{std::string(gct), std::nullopt};
+  for (const CodeFile& code_file : code_files)
+  {
+    result = Compile(result.gct, code_file);
+    if (result.error)
+      break;
+  }
+  return result;
+}
+
 std::string GetGCTPath()
 {
   return File::GetUserPath(D_WIISDCARDSYNCFOLDER_IDX) + SD_GCT_PATH;
 }
 
-std::string GetRandomSelectPath()
+std::string GetSourcePath(std::string_view file_name)
 {
-  return File::GetUserPath(D_WIISDCARDSYNCFOLDER_IDX) + SD_RANDOM_SELECT_PATH;
+  return File::GetUserPath(D_WIISDCARDSYNCFOLDER_IDX) + SD_SOURCE_FOLDER + std::string(file_name);
 }
 
-PackageResult Package(const std::string& gct, const CodeFile& code_file)
+PackageResult Package(const std::string& gct, std::span<const SourceFile> source_files)
 {
   if (!File::Exists(File::GetUserPath(F_WIISDCARDIMAGE_IDX)))
     return PackageResult::SDImageMissing;
@@ -268,21 +301,30 @@ PackageResult Package(const std::string& gct, const CodeFile& code_file)
     return PackageResult::FolderWriteFailed;
 
   // The SD card goes first. If it fails, the folder still has the old GCT, so the settings show up
-  // as not compiled yet. The source file is included so that unpacking the SD card doesn't bring
+  // as not compiled yet. The source files are included so that unpacking the SD card doesn't bring
   // back old settings.
-  if (!Common::WriteFilesToSDImage(
-          {{SD_RANDOM_SELECT_PATH, code_file.GetText()}, {SD_GCT_PATH, gct}}))
-  {
+  std::vector<Common::SDImageFile> sd_files;
+  for (const SourceFile& source_file : source_files)
+    sd_files.push_back({SD_SOURCE_FOLDER + source_file.file_name, source_file.text});
+  sd_files.push_back({SD_GCT_PATH, gct});
+  if (!Common::WriteFilesToSDImage(sd_files))
     return PackageResult::SDImageWriteFailed;
-  }
 
+  for (const SourceFile& source_file : source_files)
+  {
+    if (!SaveTextFile(GetSourcePath(source_file.file_name), source_file.text))
+      return PackageResult::FolderWriteFailed;
+  }
   if (!WriteFileAtomically(GetGCTPath(), gct))
     return PackageResult::FolderWriteFailed;
   return PackageResult::Success;
 }
 
-bool SaveCodeFile(const CodeFile& code_file, const std::string& path)
+bool SaveTextFile(const std::string& path, std::string_view text)
 {
-  return WriteFileAtomically(path, code_file.GetText());
+  std::string current;
+  if (File::ReadFileToString(path, current) && current == text)
+    return true;
+  return File::CreateFullPath(path) && WriteFileAtomically(path, text);
 }
 }  // namespace MinusHax
