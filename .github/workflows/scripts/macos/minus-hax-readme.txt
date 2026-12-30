@@ -1,0 +1,23 @@
+Brawl Minus Dolphin 5.1.5-1 for Mac, with the Minus Hax tab and replays
+Needs macOS 11 or later. Works on Intel and Apple silicon.
+
+1. Copy these from the Windows version into this folder, next to the app:
+     User             (the whole folder, with Wii/sd.raw in it)
+     Match Settings   (optional: your rules and items)
+   Keep portable.txt where it is. It tells the app to use that User folder.
+
+2. Open "Dolphin Minus Hax.app". macOS will say that it can't check the app,
+   because it isn't registered with Apple. Then either:
+     - go to System Settings > Privacy & Security, scroll down and choose
+       "Open Anyway", or
+     - open Terminal, type   xattr -cr   and a space, drag this folder into
+       the Terminal window and press Return. Then open the app again.
+
+3. Folders from Windows that start with C:\ don't exist on a Mac. In Settings >
+   Paths, set the default ISO and the game folders again, and in Settings > Wii,
+   check the SD card path and the SD sync folder.
+   In Settings > Graphics, choose Metal if a Windows backend was selected.
+   Set up your controller again too.
+
+If a game misbehaves on Apple silicon: select the app, choose File > Get Info,
+turn on "Open using Rosetta", and try again.

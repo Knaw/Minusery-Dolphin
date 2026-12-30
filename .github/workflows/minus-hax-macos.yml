@@ -155,3 +155,49 @@ jobs:
           path: app-${{ matrix.arch }}.tar.xz
           compression-level: 0
           retention-days: 7
+
+  package:
+    name: Package
+    needs: build
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: app-*
+          merge-multiple: true
+      - name: Merge, sign and pack
+        run: |
+          for arch in x86_64 arm64; do
+            mkdir "$arch"
+            tar -C "$arch" -xJf "app-$arch.tar.xz"
+          done
+          .github/workflows/scripts/macos/package-minus-hax.sh \
+            x86_64/DolphinQt.app arm64/DolphinQt.app brawl-minus-dolphin-mac.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: brawl-minus-dolphin-mac
+          path: brawl-minus-dolphin-mac.zip
+          compression-level: 0
+
+  smoke-test:
+    name: Open it (${{ matrix.runner }})
+    needs: package
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v4
+        with:
+          name: brawl-minus-dolphin-mac
+      - name: Open the app
+        run: .github/workflows/scripts/macos/smoke-test-minus-hax.sh brawl-minus-dolphin-mac.zip results
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: smoke-test-${{ matrix.runner }}
+          path: results
