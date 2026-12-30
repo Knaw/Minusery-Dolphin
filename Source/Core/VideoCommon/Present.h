@@ -167,6 +167,7 @@ private:
 
   u64 m_frame_count = 0;
   u64 m_present_count = 0;
+  TimePoint m_last_hidden_present_time{};
 
   // XFB tracking
   u64 m_last_xfb_ticks = 0;

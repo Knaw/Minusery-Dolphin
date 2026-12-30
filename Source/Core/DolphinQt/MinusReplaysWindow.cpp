@@ -1,0 +1,253 @@
+// Copyright 2026 Dolphin Emulator Project
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+#include "DolphinQt/MinusReplaysWindow.h"
+
+#include <algorithm>
+#include <string>
+#include <vector>
+
+#include <QAbstractItemView>
+#include <QDateTime>
+#include <QDesktopServices>
+#include <QDir>
+#include <QFileInfo>
+#include <QHBoxLayout>
+#include <QHeaderView>
+#include <QLabel>
+#include <QLocale>
+#include <QPushButton>
+#include <QStringList>
+#include <QTableWidget>
+#include <QTableWidgetItem>
+#include <QUrl>
+#include <QVBoxLayout>
+
+#include "Common/FileSearch.h"
+#include "Common/FileUtil.h"
+
+#include "Core/Core.h"
+#include "Core/MinusReplay/ReplayFile.h"
+#include "Core/MinusReplay/ReplayManager.h"
+#include "Core/System.h"
+
+#include "DolphinQt/QtUtils/NonDefaultQPushButton.h"
+#include "DolphinQt/Settings.h"
+
+#include "VideoCommon/VideoBackendBase.h"
+
+namespace
+{
+enum Column : int
+{
+  COLUMN_DATE,
+  COLUMN_PLAYERS,
+  COLUMN_STAGE,
+  COLUMN_LENGTH,
+  COLUMN_NOTES,
+  COLUMN_FILE,
+  COLUMN_COUNT,
+};
+
+constexpr int PATH_ROLE = Qt::UserRole;
+constexpr int FRAMES_PER_SECOND = 60;
+
+QDateTime GetDate(const MinusReplay::Summary& replay)
+{
+  const QDateTime date =
+      QDateTime::fromString(QString::fromStdString(replay.metadata.start_at), Qt::ISODate);
+  // There is no metadata if Dolphin was closed abruptly.
+  if (!date.isValid())
+    return QFileInfo(QString::fromStdString(replay.path)).lastModified();
+  return date.toLocalTime();
+}
+
+QString GetPlayers(const MinusReplay::Summary& replay)
+{
+  QStringList players;
+  for (const MinusReplay::PlayerInfo& player : replay.start.GetPlayers())
+  {
+    QString text = QString::fromStdString(MinusReplay::GetCharacterName(player.character));
+    if (player.is_cpu)
+      text = MinusReplaysWindow::tr("%1 (CPU)").arg(text);
+    else if (!player.tag.empty())
+      text = QStringLiteral("%1 (%2)").arg(text, QString::fromStdString(player.tag));
+    players.push_back(text);
+  }
+  return players.join(MinusReplaysWindow::tr(" vs. "));
+}
+
+QString GetLength(const MinusReplay::Summary& replay)
+{
+  if (replay.metadata.last_frame < 0)
+    return MinusReplaysWindow::tr("Unknown");
+  const int seconds = (replay.metadata.last_frame + 1) / FRAMES_PER_SECOND;
+  return QStringLiteral("%1:%2").arg(seconds / 60).arg(seconds % 60, 2, 10, QLatin1Char{'0'});
+}
+}  // namespace
+
+MinusReplaysWindow::MinusReplaysWindow(QWidget* parent) : QDialog(parent)
+{
+  setWindowTitle(tr("Brawl Minus Replays"));
+  resize(860, 480);
+
+  m_table = new QTableWidget;
+  m_table->setColumnCount(COLUMN_COUNT);
+  m_table->setHorizontalHeaderLabels(
+      {tr("Date"), tr("Players"), tr("Stage"), tr("Length"), tr("Notes"), tr("File")});
+  m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
+  m_table->setSelectionMode(QAbstractItemView::SingleSelection);
+  m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+  m_table->setAlternatingRowColors(true);
+  m_table->setShowGrid(false);
+  m_table->setWordWrap(false);
+  m_table->verticalHeader()->hide();
+  m_table->horizontalHeader()->setHighlightSections(false);
+  m_table->horizontalHeader()->setSectionResizeMode(COLUMN_PLAYERS, QHeaderView::Stretch);
+
+  m_status = new QLabel;
+  m_status->setWordWrap(true);
+
+  m_play_button = new QPushButton(tr("Play"));
+  m_play_button->setDefault(true);
+  m_reload_button = new NonDefaultQPushButton(tr("Refresh"));
+  auto* const folder_button = new NonDefaultQPushButton(tr("Open Folder"));
+
+  auto* const button_layout = new QHBoxLayout;
+  button_layout->addWidget(m_status, 1);
+  button_layout->addWidget(folder_button);
+  button_layout->addWidget(m_reload_button);
+  button_layout->addWidget(m_play_button);
+
+  auto* const layout = new QVBoxLayout{this};
+  layout->addWidget(m_table);
+  layout->addLayout(button_layout);
+
+  connect(m_table, &QTableWidget::itemSelectionChanged, this, &MinusReplaysWindow::UpdateButtons);
+  connect(m_table, &QTableWidget::itemDoubleClicked, this, &MinusReplaysWindow::PlaySelected);
+  connect(m_play_button, &QPushButton::clicked, this, &MinusReplaysWindow::PlaySelected);
+  connect(m_reload_button, &QPushButton::clicked, this, &MinusReplaysWindow::Reload);
+  connect(folder_button, &QPushButton::clicked, this, &MinusReplaysWindow::OpenFolder);
+  connect(&Settings::Instance(), &Settings::EmulationStateChanged, this,
+          &MinusReplaysWindow::PrepareGraphics);
+}
+
+void MinusReplaysWindow::showEvent(QShowEvent* event)
+{
+  QDialog::showEvent(event);
+  Reload();
+  PrepareGraphics();
+}
+
+void MinusReplaysWindow::hideEvent(QHideEvent* event)
+{
+  QDialog::hideEvent(event);
+  if (Core::IsUninitialized(Core::System::GetInstance()))
+    g_video_backend->EndPrewarm();
+}
+
+void MinusReplaysWindow::PrepareGraphics()
+{
+  // Someone is choosing a replay, so load the graphics drivers in the meantime.
+  if (isVisible() && Core::IsUninitialized(Core::System::GetInstance()))
+    g_video_backend->StartPrewarm();
+}
+
+void MinusReplaysWindow::Reload()
+{
+  const QString selected_path = GetSelectedPath();
+
+  std::vector<std::pair<QDateTime, MinusReplay::Summary>> replays;
+  int unreadable_count = 0;
+  for (const std::string& path : Common::DoFileSearch(MinusReplay::GetReplayDirectory(),
+                                                      MinusReplay::FILE_EXTENSION, true))
+  {
+    if (auto replay = MinusReplay::ReadSummary(path))
+      replays.emplace_back(GetDate(*replay), std::move(*replay));
+    else
+      ++unreadable_count;
+  }
+  // Newest first.
+  std::ranges::stable_sort(replays, [](const auto& a, const auto& b) { return a.first > b.first; });
+
+  m_table->clearContents();
+  m_table->setRowCount(static_cast<int>(replays.size()));
+  int selected_row = 0;
+  for (int row = 0; row < static_cast<int>(replays.size()); ++row)
+  {
+    const auto& [date, replay] = replays[row];
+    const QString path = QString::fromStdString(replay.path);
+    if (path == selected_path)
+      selected_row = row;
+
+    auto* const date_item =
+        new QTableWidgetItem(QLocale().toString(date, QLocale::FormatType::ShortFormat));
+    date_item->setData(PATH_ROLE, path);
+    auto* const players_item = new QTableWidgetItem(GetPlayers(replay));
+    players_item->setToolTip(players_item->text());
+    m_table->setItem(row, COLUMN_DATE, date_item);
+    m_table->setItem(row, COLUMN_PLAYERS, players_item);
+    m_table->setItem(row, COLUMN_STAGE,
+                     new QTableWidgetItem(QString::fromStdString(GetStageName(replay.start))));
+    m_table->setItem(row, COLUMN_LENGTH, new QTableWidgetItem(GetLength(replay)));
+    auto* const notes_item = new QTableWidgetItem;
+    if (replay.metadata.used_debug_mode)
+    {
+      notes_item->setText(tr("Debug mode"));
+      notes_item->setToolTip(tr("Debug mode was on during this match. The replay leaves out the "
+                                "time the match was paused with it."));
+    }
+    m_table->setItem(row, COLUMN_NOTES, notes_item);
+    m_table->setItem(row, COLUMN_FILE, new QTableWidgetItem(QFileInfo(path).fileName()));
+  }
+  for (const int column : {COLUMN_DATE, COLUMN_STAGE, COLUMN_LENGTH, COLUMN_NOTES, COLUMN_FILE})
+    m_table->resizeColumnToContents(column);
+
+  if (!replays.empty())
+    m_table->selectRow(selected_row);
+
+  if (replays.empty())
+  {
+    m_status->setText(Config::Get(MinusReplay::RECORD_REPLAYS) ?
+                          tr("No replays yet. Your next match will be recorded.") :
+                          tr("No replays yet. Recording is turned off in the Minus Hax settings."));
+  }
+  else
+  {
+    m_status->setText(tr("Replays: %1.").arg(replays.size()));
+  }
+  if (unreadable_count != 0)
+  {
+    m_status->setText(m_status->text() + QLatin1Char{' '} +
+                      tr("Files that could not be read: %1").arg(unreadable_count));
+  }
+  UpdateButtons();
+}
+
+void MinusReplaysWindow::UpdateButtons()
+{
+  m_play_button->setEnabled(!GetSelectedPath().isEmpty());
+}
+
+QString MinusReplaysWindow::GetSelectedPath() const
+{
+  const QList<QTableWidgetItem*> items = m_table->selectedItems();
+  if (items.empty())
+    return {};
+  return m_table->item(items.front()->row(), COLUMN_DATE)->data(PATH_ROLE).toString();
+}
+
+void MinusReplaysWindow::PlaySelected()
+{
+  const QString path = GetSelectedPath();
+  if (!path.isEmpty())
+    emit PlayReplay(path);
+}
+
+void MinusReplaysWindow::OpenFolder()
+{
+  const std::string directory = MinusReplay::GetReplayDirectory();
+  File::CreateFullPath(directory);
+  QDesktopServices::openUrl(
+      QUrl::fromLocalFile(QDir(QString::fromStdString(directory)).absolutePath()));
+}

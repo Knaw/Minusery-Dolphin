@@ -9,9 +9,13 @@ add_library(videod3d
   D3DPerfQuery.h
   D3DGfx.cpp
   D3DGfx.h
+  D3DPrewarm.cpp
+  D3DPrewarm.h
   D3DState.cpp
   D3DState.h
   D3DSwapChain.cpp
+  D3DUtilityShaderCache.cpp
+  D3DUtilityShaderCache.h
   D3DVertexManager.cpp
   D3DVertexManager.h
   DXPipeline.cpp

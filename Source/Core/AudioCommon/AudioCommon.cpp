@@ -3,6 +3,8 @@
 
 #include "AudioCommon/AudioCommon.h"
 
+#include <future>
+
 #include <fmt/chrono.h>
 #include <fmt/format.h>
 
@@ -19,12 +21,16 @@
 #include "Common/TimeUtil.h"
 #include "Core/Config/MainSettings.h"
 #include "Core/ConfigManager.h"
+#include "Core/MinusReplay/ReplayManager.h"
 #include "Core/System.h"
 
 namespace AudioCommon
 {
 constexpr int AUDIO_VOLUME_MIN = 0;
 constexpr int AUDIO_VOLUME_MAX = 100;
+
+// Opening the audio device can take a second, so it's done in the background for replays.
+static std::future<bool> s_init_result;
 
 static std::unique_ptr<SoundStream> CreateSoundStreamForBackend(std::string_view backend)
 {
@@ -57,6 +63,14 @@ void InitSoundStream(Core::System& system)
     sound_stream = CreateSoundStreamForBackend(backend);
   }
 
+  if (sound_stream && backend == BACKEND_CUBEB && MinusReplay::IsStartingPlayback())
+  {
+    SoundStream* const stream = sound_stream.get();
+    system.SetSoundStream(std::move(sound_stream));
+    s_init_result = std::async(std::launch::async, [stream] { return stream->Init(); });
+    return;
+  }
+
   if (!sound_stream || !sound_stream->Init())
   {
     WARN_LOG_FMT(AUDIO, "Could not initialize backend {}, using {} instead.", backend,
@@ -68,8 +82,18 @@ void InitSoundStream(Core::System& system)
   system.SetSoundStream(std::move(sound_stream));
 }
 
+static void WaitForSoundStream()
+{
+  // If it failed, keep it anyway: it stays silent, and other parts of the emulated hardware use its
+  // mixer already.
+  if (s_init_result.valid() && !s_init_result.get())
+    WARN_LOG_FMT(AUDIO, "Could not initialize the audio backend, there will be no sound.");
+}
+
 void PostInitSoundStream(Core::System& system)
 {
+  WaitForSoundStream();
+
   // This needs to be called after AudioInterface::Init and SerialInterface::Init (for GBA devices)
   // where input sample rates are set
   UpdateSoundStream(system);
@@ -82,6 +106,7 @@ void PostInitSoundStream(Core::System& system)
 void ShutdownSoundStream(Core::System& system)
 {
   INFO_LOG_FMT(AUDIO, "Shutting down sound stream");
+  WaitForSoundStream();
 
   if (Config::Get(Config::MAIN_DUMP_AUDIO) && system.IsAudioDumpStarted())
     StopAudioDump(system);

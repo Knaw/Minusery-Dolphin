@@ -498,6 +498,10 @@ add_library(core
   LibusbUtils.h
   MemTools.cpp
   MemTools.h
+  MinusReplay/ReplayFile.cpp
+  MinusReplay/ReplayFile.h
+  MinusReplay/ReplayManager.cpp
+  MinusReplay/ReplayManager.h
   Movie.cpp
   Movie.h
   NetPlayClient.cpp

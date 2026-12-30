@@ -423,6 +423,8 @@ void Jit64::HLEFunction(u32 hook_index)
   ABI_PushRegistersAndAdjustStack({}, 0);
   ABI_CallFunctionCCP(HLE::ExecuteFromJIT, js.compilerPC, hook_index, &m_system);
   ABI_PopRegistersAndAdjustStack({}, 0);
+  // The function may have changed registers.
+  m_constant_propagation.Clear();
 }
 
 void Jit64::DoNothing(UGeckoInstruction _inst)

@@ -27,6 +27,7 @@ class AssemblerWidget;
 class BreakpointWidget;
 struct BootParameters;
 class CheatsManager;
+class MinusReplaysWindow;
 class CodeWidget;
 class DiscordHandler;
 class DragEnterEvent;
@@ -94,6 +95,7 @@ public:
   QMenu* createPopupMenu() override;
 
   void ShowTriforceWindow();
+  void ShowMinusReplays();
 
 signals:
   void ReadOnlyModeChanged(bool read_only);
@@ -189,6 +191,8 @@ private:
   void ShowMemcardManager();
   void ShowResourcePackManager();
   void ShowCheatsManager();
+  void PlayMinusReplay(const QString& path);
+  void OnMinusReplayEnded();
   void ShowRiivolutionBootWidget(const UICommon::GameFile& game);
 
 #ifdef USE_RETRO_ACHIEVEMENTS
@@ -298,5 +302,6 @@ private:
   ThreadWidget* m_thread_widget;
   WatchWidget* m_watch_widget;
   CheatsManager* m_cheats_manager{};
+  MinusReplaysWindow* m_minus_replays_window{};
   QByteArray m_render_widget_geometry;
 };

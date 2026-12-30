@@ -25,11 +25,15 @@ class MinusHaxPane final : public QWidget
 public:
   explicit MinusHaxPane(QWidget* parent = nullptr);
 
+signals:
+  void ShowReplays();
+
 protected:
   void showEvent(QShowEvent* event) override;
 
 private:
   void CreateRandomCharacterSection(QVBoxLayout* main_layout);
+  void CreateReplaySection(QVBoxLayout* main_layout);
   void CreateCompileSection(QVBoxLayout* main_layout);
 
   // Reads the source file again, in case it was edited or the SD card was unpacked.

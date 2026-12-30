@@ -21,8 +21,10 @@
 #include "Common/FileUtil.h"
 
 #include "Core/Core.h"
+#include "Core/MinusReplay/ReplayManager.h"
 #include "Core/System.h"
 
+#include "DolphinQt/Config/ConfigControls/ConfigBool.h"
 #include "DolphinQt/QtUtils/ModalMessageBox.h"
 #include "DolphinQt/QtUtils/NonDefaultQPushButton.h"
 #include "DolphinQt/QtUtils/ParallelProgressDialog.h"
@@ -42,6 +44,7 @@ MinusHaxPane::MinusHaxPane(QWidget* parent) : QWidget(parent)
 {
   auto* const main_layout = new QVBoxLayout{this};
   CreateRandomCharacterSection(main_layout);
+  CreateReplaySection(main_layout);
   // New sections go here.
   main_layout->addStretch(1);
   CreateCompileSection(main_layout);
@@ -89,6 +92,27 @@ void MinusHaxPane::CreateRandomCharacterSection(QVBoxLayout* main_layout)
           [this] { SetAllCharactersAllowed(true); });
   connect(m_random_allow_none, &QPushButton::clicked, this,
           [this] { SetAllCharactersAllowed(false); });
+}
+
+void MinusHaxPane::CreateReplaySection(QVBoxLayout* main_layout)
+{
+  auto* const group = new QGroupBox(tr("Replays"));
+  auto* const layout = new QHBoxLayout{group};
+
+  auto* const record = new ConfigBool(tr("Record Every Match"), MinusReplay::RECORD_REPLAYS);
+  record->SetDescription(
+      tr("Saves every match to a small file in the Replays folder, including NetPlay matches. "
+         "Replays can be watched from the replay list.<br><br>Doesn't need compiling. Takes "
+         "effect from the next match.<br><br><dolphin_emphasis>If unsure, leave this "
+         "checked.</dolphin_emphasis>"));
+  auto* const show_replays = new NonDefaultQPushButton(tr("Show Replays..."));
+
+  layout->addWidget(record);
+  layout->addStretch(1);
+  layout->addWidget(show_replays);
+  main_layout->addWidget(group);
+
+  connect(show_replays, &QPushButton::clicked, this, &MinusHaxPane::ShowReplays);
 }
 
 void MinusHaxPane::CreateCompileSection(QVBoxLayout* main_layout)

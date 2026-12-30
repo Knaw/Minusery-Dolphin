@@ -104,6 +104,11 @@ std::unique_ptr<optparse::OptionParser> CreateParser(ParserOptions options)
       .metavar("<file>")
       .type("string")
       .help("Load the initial save state");
+  parser->add_option("--replay")
+      .action("store")
+      .metavar("<file>")
+      .type("string")
+      .help("Play a Brawl Minus replay (Starts the Brawl Minus launcher unless --exec is used)");
 
   if (options == ParserOptions::IncludeGUIOptions)
   {

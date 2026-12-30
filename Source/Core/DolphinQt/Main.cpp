@@ -29,6 +29,7 @@
 #include "Core/Config/MainSettings.h"
 #include "Core/Core.h"
 #include "Core/DolphinAnalytics.h"
+#include "Core/MinusReplay/ReplayManager.h"
 #include "Core/System.h"
 
 #include "DolphinQt/Host.h"
@@ -47,6 +48,8 @@
 
 #include "UICommon/CommandLineParse.h"
 #include "UICommon/UICommon.h"
+
+#include "VideoCommon/VideoBackendBase.h"
 
 static bool QtMsgAlertHandler(const char* caption, const char* text, bool yes_no,
                               Common::MsgType style)
@@ -247,6 +250,26 @@ int main(int argc, char* argv[])
     game_specified = true;
   }
 
+  if (options.is_set("replay"))
+  {
+    if (const auto error =
+            MinusReplay::QueuePlayback(static_cast<const char*>(options.get("replay"))))
+    {
+      ModalMessageBox::critical(nullptr, QObject::tr("Error"),
+                                QObject::tr("The replay file could not be read."));
+      boot.reset();
+    }
+    else if (!game_specified)
+    {
+      boot = BootParameters::GenerateFromFile(MinusReplay::FindLauncher());
+    }
+    if (boot)
+      g_video_backend->StartPrewarm();
+    else
+      MinusReplay::CancelQueuedPlayback();
+    game_specified = true;
+  }
+
   int retval;
 
   if (save_state_path && !game_specified)
@@ -338,6 +361,7 @@ int main(int argc, char* argv[])
   }
 
   Core::Shutdown(Core::System::GetInstance());
+  g_video_backend->EndPrewarm();
   UICommon::Shutdown();
   Host::GetInstance()->deleteLater();
 

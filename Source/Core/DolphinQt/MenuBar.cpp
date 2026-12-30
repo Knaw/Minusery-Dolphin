@@ -283,6 +283,8 @@ void MenuBar::AddToolsMenu()
 
   tools_menu->addAction(tr("&Cheats Manager"), this, [this] { emit ShowCheatsManager(); });
 
+  tools_menu->addAction(tr("Brawl Minus Re&plays"), this, [this] { emit ShowMinusReplays(); });
+
   tools_menu->addAction(tr("&FIFO Player"), this, &MenuBar::ShowFIFOPlayer);
 
   auto* usb_device_menu = new QMenu(tr("&Emulated USB Devices"), tools_menu);

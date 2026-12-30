@@ -326,6 +326,8 @@ void JitArm64::HLEFunction(u32 hook_index)
   fpr.Flush(FlushMode::Full, ARM64Reg::INVALID_REG);
 
   ABI_CallFunction(&HLE::ExecuteFromJIT, js.compilerPC, hook_index, &m_system);
+  // The function may have changed registers.
+  m_constant_propagation.Clear();
 }
 
 void JitArm64::DoNothing(UGeckoInstruction inst)

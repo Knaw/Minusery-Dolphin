@@ -42,6 +42,11 @@ public:
   virtual void InitBackendInfo(const WindowSystemInfo& wsi) = 0;
   virtual std::optional<std::string> GetWarningMessage() const { return {}; }
 
+  // Call this when a game is likely to start soon. If the backend takes long to load, it does part
+  // of the work in the background. EndPrewarm releases it if no game was started after all.
+  virtual void StartPrewarm() {}
+  virtual void EndPrewarm() {}
+
   // Prepares a native window for rendering. This is called on the main thread, or the
   // thread which owns the window.
   virtual void PrepareWindow(WindowSystemInfo& wsi) {}

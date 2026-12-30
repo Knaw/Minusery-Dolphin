@@ -19,6 +19,8 @@ public:
   std::optional<std::string> GetWarningMessage() const override;
 
   void InitBackendInfo(const WindowSystemInfo& wsi) override;
+  void StartPrewarm() override;
+  void EndPrewarm() override;
 
   static constexpr const char* CONFIG_NAME = "D3D";
 

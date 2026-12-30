@@ -203,7 +203,9 @@ SettingsWindow::SettingsWindow(MainWindow* parent) : StackedSettingsWindow{paren
   AddWrappedPane(new WiiPane, tr("Wii"));
   AddWrappedPane(new TriforcePane, tr("Triforce"));
   AddWrappedPane(new AdvancedPane, tr("Advanced"));
-  AddWrappedPane(new MinusHaxPane, tr("Minus Hax"));
+  auto* const minus_hax_pane = new MinusHaxPane;
+  AddWrappedPane(minus_hax_pane, tr("Minus Hax"));
+  connect(minus_hax_pane, &MinusHaxPane::ShowReplays, parent, &MainWindow::ShowMinusReplays);
 
   OnDoneCreatingPanes();
 }

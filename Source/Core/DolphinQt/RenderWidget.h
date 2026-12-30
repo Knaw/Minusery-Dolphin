@@ -19,6 +19,9 @@ public:
   bool event(QEvent* event) override;
   void showFullScreen();
   QPaintEngine* paintEngine() const override;
+#ifdef _WIN32
+  bool nativeEvent(const QByteArray& event_type, void* message, qintptr* result) override;
+#endif
   bool IsCursorLocked() const { return m_cursor_locked; }
   void SetCursorLockedOnNextActivation(bool locked = true);
   void SetWaitingForMessageBox(bool waiting_for_message_box);

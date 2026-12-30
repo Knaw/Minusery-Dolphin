@@ -9,6 +9,7 @@
 #include "Core/CoreTiming.h"
 #include "Core/HW/VideoInterface.h"
 #include "Core/Host.h"
+#include "Core/MinusReplay/ReplayManager.h"
 #include "Core/System.h"
 
 #include "InputCommon/ControllerInterface/ControllerInterface.h"
@@ -932,6 +933,17 @@ void Presenter::Present(PresentInfo* present_info)
   if (g_gfx->IsHeadless() || (!m_onscreen_ui && !m_xfb_entry))
     return;
 
+  // While the game starts up to play a replay, it runs much faster than the screen refreshes, and
+  // what it shows isn't of interest.
+  const bool hide_game = MinusReplay::IsStartingPlayback();
+  if (hide_game)
+  {
+    const TimePoint now = Clock::now();
+    if (now - m_last_hidden_present_time < std::chrono::milliseconds{50})
+      return;
+    m_last_hidden_present_time = now;
+  }
+
   if (!g_gfx->SupportsUtilityDrawing())
   {
     // Video Software doesn't support drawing a UI or doing post-processing
@@ -959,7 +971,7 @@ void Presenter::Present(PresentInfo* present_info)
   const bool backbuffer_bound = g_gfx->BindBackbuffer({{0.0f, 0.0f, 0.0f, 1.0f}});
 
   // Render the XFB to the screen.
-  if (backbuffer_bound && m_xfb_entry)
+  if (backbuffer_bound && m_xfb_entry && !hide_game)
   {
     // Adjust the source rectangle instead of using an oversized viewport to render the XFB.
     MathUtil::Rectangle<int> render_target_rc = GetTargetRectangle();

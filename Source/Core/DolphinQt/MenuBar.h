@@ -99,6 +99,7 @@ signals:
   void ShowUpdateDialog();
 #endif  // SHOW_UPDATER
   void ShowCheatsManager();
+  void ShowMinusReplays();
   void ShowResourcePackManager();
   void ShowSkylanderPortal();
   void ShowInfinityBase();

@@ -363,7 +363,9 @@ bool VideoBackendBase::InitializeShared(std::unique_ptr<AbstractGfx> gfx,
                     OSD::Duration::NORMAL);
   }
 
+  INFO_LOG_FMT(VIDEO, "Renderer classes ready");
   g_shader_cache->InitializeShaderCache();
+  INFO_LOG_FMT(VIDEO, "Shader cache ready");
   system.GetCustomResourceManager().Initialize();
 
   return true;

@@ -16,6 +16,7 @@
 #include "Core/HLE/HLE_OS.h"
 #include "Core/HW/Memmap.h"
 #include "Core/Host.h"
+#include "Core/MinusReplay/ReplayManager.h"
 #include "Core/PowerPC/PPCSymbolDB.h"
 #include "Core/PowerPC/PowerPC.h"
 #include "Core/System.h"
@@ -26,7 +27,7 @@ namespace HLE
 static std::map<u32, u32> s_hooked_addresses;
 
 // clang-format off
-constexpr std::array<Hook, 23> os_patches{{
+constexpr std::array<Hook, 35> os_patches{{
     // Placeholder, os_patches[0] is the "non-existent function" index
     {"FAKE_TO_SKIP_0",               HLE_Misc::UnimplementedFunction,       HookType::Replace, HookFlag::Generic},
 
@@ -58,7 +59,21 @@ constexpr std::array<Hook, 23> os_patches{{
 
     {"GeckoCodehandler",             HLE_Misc::GeckoCodeHandlerICacheFlush, HookType::Start,   HookFlag::Fixed},
     {"GeckoHandlerReturnTrampoline", HLE_Misc::GeckoReturnTrampoline,       HookType::Replace, HookFlag::Fixed},
-    {"AppLoaderReport",              HLE_OS::HLE_GeneralDebugPrint,         HookType::Start,   HookFlag::Fixed} // apploader needs OSReport-like function
+    {"AppLoaderReport",              HLE_OS::HLE_GeneralDebugPrint,         HookType::Start,   HookFlag::Fixed}, // apploader needs OSReport-like function
+
+    // Brawl Minus replays
+    {"MinusReplay::StartupScreen",    MinusReplay::HookStartupScreen,          HookType::Start,   HookFlag::Fixed},
+    {"MinusReplay::BootSequence",     MinusReplay::HookBootSequence,           HookType::Start,   HookFlag::Fixed},
+    {"MinusReplay::ReplaySequence",   MinusReplay::HookReplaySequence,         HookType::Start,   HookFlag::Fixed},
+    {"MinusReplay::MatchStart",       MinusReplay::HookMatchStart,             HookType::Start,   HookFlag::Fixed},
+    {"MinusReplay::MatchSettings",    MinusReplay::HookMatchSettings,          HookType::Start,   HookFlag::Fixed},
+    {"MinusReplay::RecordingStart",   MinusReplay::HookRecordingStart,         HookType::Start,   HookFlag::Fixed},
+    {"MinusReplay::PlaybackInput",    MinusReplay::HookPlaybackInput,          HookType::Start,   HookFlag::Fixed},
+    {"MinusReplay::Input",            MinusReplay::HookInput,                  HookType::Start,   HookFlag::Fixed},
+    {"MinusReplay::SyncCommand",      MinusReplay::HookSyncCommand,            HookType::Start,   HookFlag::Fixed},
+    {"MinusReplay::FileLoaded",       MinusReplay::HookFileLoaded,             HookType::Start,   HookFlag::Fixed},
+    {"MinusReplay::RecordingStop",    MinusReplay::HookRecordingStop,          HookType::Start,   HookFlag::Fixed},
+    {"MinusReplay::MatchExit",        MinusReplay::HookMatchExit,              HookType::Start,   HookFlag::Fixed}
 }};
 // clang-format on
 
@@ -104,6 +119,9 @@ void PatchFixedFunctions(Core::System& system)
   // This has to always be installed even if cheats are not enabled because of the possibility of
   // loading a savestate where PC is inside the code handler while cheats are disabled.
   Patch(system, Gecko::HLE_TRAMPOLINE_ADDRESS, "GeckoHandlerReturnTrampoline");
+
+  for (const MinusReplay::HookAddress& hook : MinusReplay::HOOK_ADDRESSES)
+    Patch(system, hook.address, hook.name);
 }
 
 void PatchFunctions(Core::System& system)

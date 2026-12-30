@@ -23,6 +23,7 @@
 #include "VideoBackends/D3D/D3DBoundingBox.h"
 #include "VideoBackends/D3D/D3DState.h"
 #include "VideoBackends/D3D/D3DSwapChain.h"
+#include "VideoBackends/D3D/D3DUtilityShaderCache.h"
 #include "VideoBackends/D3D/DXPipeline.h"
 #include "VideoBackends/D3D/DXShader.h"
 #include "VideoBackends/D3D/DXTexture.h"
@@ -74,9 +75,21 @@ std::unique_ptr<AbstractShader>
 Gfx::CreateShaderFromSource(ShaderStage stage, std::string_view source,
                             VideoCommon::ShaderIncluder* shader_includer, std::string_view name)
 {
+  UtilityShaderCache* const cache =
+      shader_includer ? nullptr : UtilityShaderCache::GetForThisThread();
+  UtilityShaderCache::Key key{};
+  if (cache)
+  {
+    key = UtilityShaderCache::GetKey(stage, source);
+    if (auto cached = cache->Find(key))
+      return DXShader::CreateFromBytecode(stage, std::move(*cached), name);
+  }
+
   auto bytecode = DXShader::CompileShader(D3D::feature_level, stage, source, shader_includer);
   if (!bytecode)
     return nullptr;
+  if (cache)
+    cache->Add(key, *bytecode);
 
   return DXShader::CreateFromBytecode(stage, std::move(*bytecode), name);
 }

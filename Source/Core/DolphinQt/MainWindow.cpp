@@ -68,6 +68,8 @@
 #include "Core/HW/Wiimote.h"
 #include "Core/HotkeyManager.h"
 #include "Core/IOS/USB/Bluetooth/BTEmu.h"
+#include "Core/MinusReplay/ReplayFile.h"
+#include "Core/MinusReplay/ReplayManager.h"
 #include "Core/Movie.h"
 #include "Core/NetPlayClient.h"
 #include "Core/NetPlayProto.h"
@@ -109,6 +111,7 @@
 #include "DolphinQt/HotkeyScheduler.h"
 #include "DolphinQt/InfinityBase/InfinityBaseWindow.h"
 #include "DolphinQt/MenuBar.h"
+#include "DolphinQt/MinusReplaysWindow.h"
 #include "DolphinQt/NKitWarningDialog.h"
 #include "DolphinQt/NetPlay/NetPlayBrowser.h"
 #include "DolphinQt/NetPlay/NetPlayDialog.h"
@@ -212,6 +215,22 @@ static WindowSystemInfo GetWindowSystemInfo(QWindow* window)
   return wsi;
 }
 
+static QString GetReplayErrorText(MinusReplay::ReadError error)
+{
+  switch (error)
+  {
+  case MinusReplay::ReadError::CantOpen:
+    return MainWindow::tr("The replay file could not be opened.");
+  case MinusReplay::ReadError::UnsupportedVersion:
+    return MainWindow::tr("This replay was made by a newer version of Dolphin.");
+  case MinusReplay::ReadError::Empty:
+    return MainWindow::tr("This replay is too short to be played.");
+  case MinusReplay::ReadError::NotAReplay:
+  default:
+    return MainWindow::tr("This file is not a Brawl Minus replay, or it is damaged.");
+  }
+}
+
 static std::vector<std::string> StringListToStdVector(const QStringList& list)
 {
   std::vector<std::string> result;
@@ -286,6 +305,9 @@ MainWindow::MainWindow(Core::System& system, std::unique_ptr<BootParameters> boo
   if (Config::Get(Config::RA_HARDCORE_ENABLED))
     OnHardcoreChanged();
 #endif  // USE_RETRO_ACHIEVEMENTS
+
+  MinusReplay::SetPlaybackEndedCallback(
+      [this] { QueueOnObject(this, [this] { OnMinusReplayEnded(); }); });
 
 #if defined(__unix__) || defined(__unix) || defined(__APPLE__)
   auto* daemon = new SignalDaemon(this);
@@ -574,6 +596,7 @@ void MainWindow::ConnectMenuBar()
   connect(m_menu_bar, &MenuBar::ShowResourcePackManager, this,
           &MainWindow::ShowResourcePackManager);
   connect(m_menu_bar, &MenuBar::ShowCheatsManager, this, &MainWindow::ShowCheatsManager);
+  connect(m_menu_bar, &MenuBar::ShowMinusReplays, this, &MainWindow::ShowMinusReplays);
   connect(m_menu_bar, &MenuBar::BootGameCubeIPL, this, &MainWindow::OnBootGameCubeIPL);
   connect(m_menu_bar, &MenuBar::ImportNANDBackup, this, &MainWindow::OnImportNANDBackup);
   connect(m_menu_bar, &MenuBar::PerformOnlineUpdate, this, &MainWindow::PerformOnlineUpdate);
@@ -1311,6 +1334,13 @@ void MainWindow::ShowRenderWidget()
     m_render_widget->showNormal();
     m_render_widget->restoreGeometry(m_render_widget_geometry);
   }
+
+#ifdef _WIN32
+  // Starting the core blocks this thread, and until then the window shows whatever was there
+  // before. So erase it now, see RenderWidget::nativeEvent.
+  RedrawWindow(reinterpret_cast<HWND>(m_render_widget->winId()), nullptr, nullptr,
+               RDW_INVALIDATE | RDW_ERASE | RDW_ERASENOW);
+#endif
 }
 
 void MainWindow::HideRenderWidget(bool reinit, bool is_exit)
@@ -2221,6 +2251,73 @@ void MainWindow::ShowResourcePackManager()
   ResourcePackManager manager(this);
 
   manager.exec();
+}
+
+void MainWindow::ShowMinusReplays()
+{
+  if (!m_minus_replays_window)
+  {
+    m_minus_replays_window = new MinusReplaysWindow(this);
+    connect(m_minus_replays_window, &MinusReplaysWindow::PlayReplay, this,
+            &MainWindow::PlayMinusReplay);
+  }
+
+  m_minus_replays_window->show();
+  m_minus_replays_window->raise();
+  m_minus_replays_window->activateWindow();
+}
+
+void MainWindow::OnMinusReplayEnded()
+{
+  // There's nothing to lose, so don't ask for confirmation.
+  if (!Core::IsUninitialized(m_system) && m_pending_boot == nullptr)
+    ForceStop();
+}
+
+void MainWindow::PlayMinusReplay(const QString& path)
+{
+  if (NetPlay::IsNetPlayRunning())
+  {
+    ModalMessageBox::critical(this, tr("Error"),
+                              tr("Replays can't be played while a NetPlay session is active."));
+    return;
+  }
+
+  const std::string launcher = MinusReplay::FindLauncher();
+  if (launcher.empty())
+  {
+    ModalMessageBox::critical(
+        this, tr("Error"),
+        tr("The Brawl Minus launcher was not found in %1.")
+            .arg(QDir::toNativeSeparators(
+                QString::fromStdString(File::GetUserPath(D_LAUNCHERS_IDX)))));
+    return;
+  }
+
+  std::unique_ptr<BootParameters> boot_parameters = BootParameters::GenerateFromFile(launcher);
+  if (!boot_parameters)
+    return;
+
+  if (const auto error = MinusReplay::QueuePlayback(path.toStdString()))
+  {
+    ModalMessageBox::critical(this, tr("Error"), GetReplayErrorText(*error));
+    return;
+  }
+
+  if (!Core::IsUninitialized(m_system))
+  {
+    // The user can choose to keep playing.
+    if (RequestStop())
+      m_pending_boot = std::move(boot_parameters);
+    else
+      MinusReplay::CancelQueuedPlayback();
+    return;
+  }
+
+  StartGame(std::move(boot_parameters));
+  // If the launcher couldn't be started, don't play the replay in the next game instead.
+  if (Core::IsUninitialized(m_system))
+    MinusReplay::CancelQueuedPlayback();
 }
 
 void MainWindow::ShowCheatsManager()

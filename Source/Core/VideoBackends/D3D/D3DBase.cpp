@@ -12,6 +12,7 @@
 #include "Common/MsgHandler.h"
 #include "Core/Config/GraphicsSettings.h"
 #include "Core/ConfigManager.h"
+#include "VideoBackends/D3D/D3DPrewarm.h"
 #include "VideoBackends/D3D/D3DState.h"
 #include "VideoBackends/D3D/DXTexture.h"
 #include "VideoBackends/D3DCommon/D3DCommon.h"
@@ -71,6 +72,19 @@ bool Create(u32 adapter_index, bool enable_debug_layer)
     adapter = nullptr;
   }
 
+  // Use the device that was created in the background, if there is one.
+  if (!enable_debug_layer)
+  {
+    PrewarmedDevice prewarmed = GetPrewarmedDevice(adapter_index);
+    if (prewarmed.device)
+    {
+      dxgi_factory = std::move(prewarmed.factory);
+      device = std::move(prewarmed.device);
+      device->GetImmediateContext(&context);
+      feature_level = device->GetFeatureLevel();
+    }
+  }
+
   // Creating debug devices can sometimes fail if the user doesn't have the correct
   // version of the DirectX SDK. If it does, simply fallback to a non-debug device.
   if (enable_debug_layer)
@@ -103,7 +117,7 @@ bool Create(u32 adapter_index, bool enable_debug_layer)
     }
   }
 
-  if (!enable_debug_layer || FAILED(hr))
+  if (!device && (!enable_debug_layer || FAILED(hr)))
   {
     hr = d3d11_create_device(adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, 0,
                              s_supported_feature_levels.data(),
@@ -111,7 +125,7 @@ bool Create(u32 adapter_index, bool enable_debug_layer)
                              D3D11_SDK_VERSION, &device, &feature_level, &context);
   }
 
-  if (FAILED(hr))
+  if (!device)
   {
     PanicAlertFmtT(
         "Failed to initialize Direct3D.\nMake sure your video card supports at least D3D 10.0\n{0}",
@@ -176,6 +190,12 @@ std::vector<u32> GetAAModes(u32 adapter_index)
   D3D_FEATURE_LEVEL temp_feature_level = feature_level;
   if (!temp_device)
   {
+    temp_device = GetPrewarmedDevice(adapter_index).device;
+    if (temp_device)
+      temp_feature_level = temp_device->GetFeatureLevel();
+  }
+  if (!temp_device)
+  {
     ComPtr<IDXGIFactory> temp_dxgi_factory = D3DCommon::CreateDXGIFactory(false);
     if (!temp_dxgi_factory)
       return {};
@@ -234,7 +254,12 @@ bool SupportsLogicOp(u32 adapter_index)
   // Use temporary device if we don't have one already.
   Common::DynamicLibrary temp_lib;
   ComPtr<ID3D11Device1> temp_device1 = device1;
-  if (!device)
+  if (const ComPtr<ID3D11Device> prewarmed =
+          device ? nullptr : GetPrewarmedDevice(adapter_index).device)
+  {
+    prewarmed.As(&temp_device1);
+  }
+  else if (!device)
   {
     ComPtr<ID3D11Device> temp_device;
 

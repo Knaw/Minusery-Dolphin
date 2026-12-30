@@ -99,6 +99,28 @@ QPaintEngine* RenderWidget::paintEngine() const
   return nullptr;
 }
 
+#ifdef _WIN32
+bool RenderWidget::nativeEvent(const QByteArray& event_type, void* message, qintptr* result)
+{
+  // Qt doesn't paint this widget. Make it black until the video backend draws the first frame.
+  const MSG* const msg = static_cast<const MSG*>(message);
+  const Core::State state = Core::GetState(Core::System::GetInstance());
+  if (msg->message == WM_ERASEBKGND &&
+      (state == Core::State::Uninitialized || state == Core::State::Starting))
+  {
+    RECT rect;
+    if (GetClientRect(msg->hwnd, &rect))
+    {
+      FillRect(reinterpret_cast<HDC>(msg->wParam), &rect,
+               static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH)));
+    }
+    *result = 1;
+    return true;
+  }
+  return QWidget::nativeEvent(event_type, message, result);
+}
+#endif
+
 void RenderWidget::dragEnterEvent(QDragEnterEvent* event)
 {
   if (event->mimeData()->hasUrls() && event->mimeData()->urls().size() == 1)

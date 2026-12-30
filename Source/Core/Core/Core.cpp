@@ -62,6 +62,7 @@
 #include "Core/Host.h"
 #include "Core/IOS/IOS.h"
 #include "Core/MemTools.h"
+#include "Core/MinusReplay/ReplayManager.h"
 #include "Core/Movie.h"
 #include "Core/NetPlayClient.h"
 #include "Core/NetPlayProto.h"
@@ -134,7 +135,7 @@ static void EmuThread(Core::System& system, std::unique_ptr<BootParameters> boot
 
 bool GetIsThrottlerTempDisabled()
 {
-  return s_is_throttler_temp_disabled;
+  return s_is_throttler_temp_disabled || MinusReplay::IsStartingPlayback();
 }
 
 void SetIsThrottlerTempDisabled(bool disable)
@@ -574,6 +575,8 @@ static void EmuThread(Core::System& system, std::unique_ptr<BootParameters> boot
   system.GetMovie().Init(*boot);
   Common::ScopeGuard movie_guard([&system] { system.GetMovie().Shutdown(); });
 
+  MinusReplay::Init();
+
   AudioCommon::InitSoundStream(system);
   Common::ScopeGuard audio_guard([&system] { AudioCommon::ShutdownSoundStream(system); });
 
@@ -591,6 +594,7 @@ static void EmuThread(Core::System& system, std::unique_ptr<BootParameters> boot
 
     PatchEngine::Shutdown();
     HLE::Clear();
+    MinusReplay::Shutdown();
 
     CPUThreadGuard guard(system);
     system.GetPowerPC().GetDebugInterface().Clear(guard);

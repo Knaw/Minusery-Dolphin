@@ -21,6 +21,7 @@
 #include "Core/Core.h"
 #include "Core/DolphinAnalytics.h"
 #include "Core/Host.h"
+#include "Core/MinusReplay/ReplayManager.h"
 #include "Core/System.h"
 
 #include "UICommon/CommandLineParse.h"
@@ -249,7 +250,7 @@ int main(const int argc, char* argv[])
     args.erase(args.begin());
     game_specified = true;
   }
-  else
+  else if (!options.is_set("replay"))
   {
     parser->print_help();
     return 0;
@@ -281,6 +282,18 @@ int main(const int argc, char* argv[])
   {
     fprintf(stderr, "A save state cannot be loaded without specifying a game to launch.\n");
     return 1;
+  }
+
+  if (options.is_set("replay"))
+  {
+    if (MinusReplay::QueuePlayback(static_cast<const char*>(options.get("replay"))))
+    {
+      fprintf(stderr, "Could not read the replay\n");
+      return 1;
+    }
+    if (!boot)
+      boot = BootParameters::GenerateFromFile(MinusReplay::FindLauncher());
+    MinusReplay::SetPlaybackEndedCallback([] { s_platform->Stop(); });
   }
 
   auto core_state_changed_hook = Core::AddOnStateChangedCallback([](const Core::State state) {

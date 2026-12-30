@@ -4,18 +4,25 @@
 #include "VideoBackends/D3D/VideoBackend.h"
 
 #include <memory>
+#include <optional>
 #include <string>
 
 #include "Common/Common.h"
 #include "Common/CommonTypes.h"
+#include "Common/Logging/Log.h"
 #include "Common/MsgHandler.h"
+#include "Common/ScopeGuard.h"
 #include "Common/StringUtil.h"
+
+#include "Core/Config/GraphicsSettings.h"
 
 #include "VideoBackends/D3D/D3DBase.h"
 #include "VideoBackends/D3D/D3DBoundingBox.h"
 #include "VideoBackends/D3D/D3DGfx.h"
 #include "VideoBackends/D3D/D3DPerfQuery.h"
+#include "VideoBackends/D3D/D3DPrewarm.h"
 #include "VideoBackends/D3D/D3DSwapChain.h"
+#include "VideoBackends/D3D/D3DUtilityShaderCache.h"
 #include "VideoBackends/D3D/D3DVertexManager.h"
 #include "VideoBackends/D3DCommon/D3DCommon.h"
 
@@ -139,10 +146,24 @@ void VideoBackend::FillBackendInfo()
   }
 }
 
+void VideoBackend::StartPrewarm()
+{
+  D3D::StartPrewarm(static_cast<u32>(Config::Get(Config::GFX_ADAPTER)));
+}
+
+void VideoBackend::EndPrewarm()
+{
+  D3D::EndPrewarm();
+}
+
 bool VideoBackend::Initialize(const WindowSystemInfo& wsi)
 {
+  // Everything that was loaded in advance is in use after this.
+  Common::ScopeGuard prewarm_guard{[] { D3D::EndPrewarm(); }};
+
   if (!D3D::Create(g_Config.iAdapter, g_Config.bEnableValidationLayer))
     return false;
+  INFO_LOG_FMT(VIDEO, "D3D11: device ready");
 
   FillBackendInfo();
   UpdateActiveConfig();
@@ -155,6 +176,13 @@ bool VideoBackend::Initialize(const WindowSystemInfo& wsi)
     D3D::Destroy();
     return false;
   }
+
+  INFO_LOG_FMT(VIDEO, "D3D11: swap chain ready");
+
+  // Debug builds of shaders shouldn't end up in the cache.
+  std::optional<UtilityShaderCache> utility_shader_cache;
+  if (g_ActiveConfig.bShaderCache && !g_ActiveConfig.bEnableValidationLayer)
+    utility_shader_cache.emplace();
 
   auto gfx = std::make_unique<DX11::Gfx>(std::move(swap_chain), wsi.render_surface_scale);
   auto vertex_manager = std::make_unique<VertexManager>();
