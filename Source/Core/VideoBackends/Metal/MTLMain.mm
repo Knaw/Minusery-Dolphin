@@ -179,6 +179,8 @@ void Metal::VideoBackend::PrepareWindow(WindowSystemInfo& wsi)
   }
 
   [view setWantsLayer:YES];
+  // The backend reads the size right away, which can be before the view lays out the layer.
+  [layer setFrame:[view bounds]];
   [view setLayer:layer];
 
   wsi.render_surface = layer;

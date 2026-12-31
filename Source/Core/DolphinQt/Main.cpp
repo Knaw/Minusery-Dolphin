@@ -158,6 +158,10 @@ int main(int argc, char* argv[])
   {
     argc--;
   }
+
+  // Since version 6.10, Qt puts the layer that the video backends draw to inside another layer. Its
+  // size is then still zero when a game starts, so the game's picture stays black.
+  setenv("QT_MAC_NO_CONTAINER_LAYER", "1", true);
 #endif
 
 #ifdef __linux__

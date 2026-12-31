@@ -9,6 +9,9 @@ on:
   push:
     branches:
       - 'claude/**'
+    paths-ignore:
+      - 'Tools/**'
+      - '.github/workflows/qt-layer-check.yml'
 
 permissions:
   contents: read
