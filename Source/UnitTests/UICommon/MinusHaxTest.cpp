@@ -607,12 +607,6 @@ TEST(MinusHax, FindsLaunchProblems)
   Config::SetCurrent(Config::MAIN_DEFAULT_ISO, iso);
   EXPECT_EQ(MinusHax::FindLaunchProblem(), LaunchProblem::GameNotReadable);
 
-  const std::string launchers = File::GetUserPath(D_LAUNCHERS_IDX);
-  ASSERT_TRUE(File::CreateFullPath(launchers));
-  EXPECT_TRUE(MinusHax::IsLauncher(launchers + "Minus Launcher.dol"));
-  EXPECT_FALSE(MinusHax::IsLauncher(user_dir + "/other.dol"));
-  EXPECT_FALSE(MinusHax::IsLauncher("/does not exist/other.dol"));
-
   Config::Shutdown();
   File::DeleteDirRecursively(user_dir);
 }

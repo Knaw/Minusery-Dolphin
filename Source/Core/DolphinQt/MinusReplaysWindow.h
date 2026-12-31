@@ -24,11 +24,9 @@ signals:
 
 protected:
   void showEvent(QShowEvent* event) override;
-  void hideEvent(QHideEvent* event) override;
 
 private:
   void Reload();
-  void PrepareGraphics();
   void UpdateFilter();
   void OnSelectionChanged();
   QString GetSelectedPath() const;

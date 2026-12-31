@@ -29,7 +29,7 @@ namespace AudioCommon
 constexpr int AUDIO_VOLUME_MIN = 0;
 constexpr int AUDIO_VOLUME_MAX = 100;
 
-// Opening the audio device can take a second, so it's done in the background for replays.
+// Opening the audio device can take a second, so it's done in the background for a fast start.
 static std::future<bool> s_init_result;
 
 static std::unique_ptr<SoundStream> CreateSoundStreamForBackend(std::string_view backend)
@@ -63,7 +63,7 @@ void InitSoundStream(Core::System& system)
     sound_stream = CreateSoundStreamForBackend(backend);
   }
 
-  if (sound_stream && backend == BACKEND_CUBEB && MinusReplay::IsStartingPlayback())
+  if (sound_stream && backend == BACKEND_CUBEB && MinusReplay::IsFastStarting())
   {
     SoundStream* const stream = sound_stream.get();
     system.SetSoundStream(std::move(sound_stream));

@@ -7,6 +7,7 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "Common/CommonTypes.h"
@@ -18,7 +19,8 @@ namespace Core
 class CPUThreadGuard;
 }
 
-// Records Brawl Minus matches to replay files, and plays them back.
+// Records Brawl Minus matches to replay files, and plays them back. Also makes the game
+// start faster.
 //
 // Brawl has its own replay feature: it stores the match settings and the players' inputs, and
 // simulates the match again. That's what makes playback possible here too. While a match is
@@ -37,10 +39,14 @@ extern const Config::Info<bool> RECORD_REPLAYS;
 // first player.
 extern const Config::Info<bool> SHOW_REPLAY_INPUTS;
 extern const Config::Info<u32> SHOW_REPLAY_INPUT_PLAYERS;
+// Whether to skip the opening screens and to start as fast as possible when no replay is played.
+extern const Config::Info<bool> FAST_START;
 
 std::string GetReplayDirectory();
 // The program that starts Brawl Minus. Empty if there is none.
 std::string FindLauncher();
+// Whether this is one of the launchers in the Launcher folder.
+bool IsLauncher(std::string_view path);
 
 // Loads a replay to play it back in the next emulation session, which should be Brawl Minus.
 std::optional<ReadError> QueuePlayback(const std::string& path);
@@ -49,10 +55,10 @@ void CancelQueuedPlayback();
 // Called from the CPU thread when the end of a replay was reached.
 void SetPlaybackEndedCallback(std::function<void()> callback);
 
-// Whether a replay is about to be played, but its match hasn't started yet. Until then Dolphin runs
-// as fast as it can, with a black screen and without sound, because there's nothing to see but the
-// game starting up. Can be called from any thread.
-bool IsStartingPlayback();
+// Whether the game is still starting up. Dolphin then runs as fast as it can, with a black screen
+// and without sound. For a replay, this ends when its match starts. Otherwise it ends when the first
+// menu (normally the character select screen) appears. Can be called from any thread.
+bool IsFastStarting();
 
 struct PlayerInputs
 {
@@ -69,8 +75,9 @@ struct PlayerInputs
 // controller. Empty if no replay is being shown. Can be called from any thread.
 std::vector<PlayerInputs> GetPlaybackInputs();
 
-// The start and end of an emulation session.
-void Init();
+// The start and end of an emulation session. A fast start is only possible if the session is Brawl
+// Minus, and if nobody else depends on its timing (NetPlay, input recordings).
+void Init(bool can_start_fast = false);
 void Shutdown();
 
 struct HookAddress
@@ -79,7 +86,8 @@ struct HookAddress
   const char* name;
 };
 // For HLE.cpp.
-extern const std::array<HookAddress, 12> HOOK_ADDRESSES;
+extern const std::array<HookAddress, 13> HOOK_ADDRESSES;
+void HookScene(const Core::CPUThreadGuard& guard);
 void HookStartupScreen(const Core::CPUThreadGuard& guard);
 void HookBootSequence(const Core::CPUThreadGuard& guard);
 void HookReplaySequence(const Core::CPUThreadGuard& guard);

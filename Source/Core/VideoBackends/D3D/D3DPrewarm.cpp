@@ -135,6 +135,11 @@ PrewarmedDevice GetPrewarmedDevice(u32 adapter_index)
   }
   if (!prewarm || prewarm->GetAdapterIndex() != adapter_index)
     return {};
-  return prewarm->GetDevice();
+  PrewarmedDevice result = prewarm->GetDevice();
+  // This may have been waiting for hours. If the driver was updated since then, for example, the
+  // device can't be used anymore.
+  if (result.device && FAILED(result.device->GetDeviceRemovedReason()))
+    return {};
+  return result;
 }
 }  // namespace DX11::D3D

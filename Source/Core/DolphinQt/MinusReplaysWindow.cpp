@@ -29,17 +29,12 @@
 #include "Common/FileSearch.h"
 #include "Common/FileUtil.h"
 
-#include "Core/Core.h"
 #include "Core/MinusReplay/ReplayFile.h"
 #include "Core/MinusReplay/ReplayManager.h"
-#include "Core/System.h"
 
 #include "DolphinQt/Config/ConfigControls/ConfigBool.h"
 #include "DolphinQt/MinusReplayMoments.h"
 #include "DolphinQt/QtUtils/NonDefaultQPushButton.h"
-#include "DolphinQt/Settings.h"
-
-#include "VideoCommon/VideoBackendBase.h"
 
 namespace
 {
@@ -176,29 +171,12 @@ MinusReplaysWindow::MinusReplaysWindow(QWidget* parent) : QDialog(parent)
   connect(m_play_button, &QPushButton::clicked, this, &MinusReplaysWindow::PlaySelected);
   connect(m_reload_button, &QPushButton::clicked, this, &MinusReplaysWindow::Reload);
   connect(folder_button, &QPushButton::clicked, this, &MinusReplaysWindow::OpenFolder);
-  connect(&Settings::Instance(), &Settings::EmulationStateChanged, this,
-          &MinusReplaysWindow::PrepareGraphics);
 }
 
 void MinusReplaysWindow::showEvent(QShowEvent* event)
 {
   QDialog::showEvent(event);
   Reload();
-  PrepareGraphics();
-}
-
-void MinusReplaysWindow::hideEvent(QHideEvent* event)
-{
-  QDialog::hideEvent(event);
-  if (Core::IsUninitialized(Core::System::GetInstance()))
-    g_video_backend->EndPrewarm();
-}
-
-void MinusReplaysWindow::PrepareGraphics()
-{
-  // Someone is choosing a replay, so load the graphics drivers in the meantime.
-  if (isVisible() && Core::IsUninitialized(Core::System::GetInstance()))
-    g_video_backend->StartPrewarm();
 }
 
 void MinusReplaysWindow::Reload()

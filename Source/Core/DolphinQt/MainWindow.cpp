@@ -147,6 +147,7 @@
 #include "UICommon/UICommon.h"
 
 #include "VideoCommon/NetPlayChatUI.h"
+#include "VideoCommon/VideoBackendBase.h"
 
 #ifdef HAVE_XRANDR
 #include "UICommon/X11Utils.h"
@@ -308,6 +309,14 @@ MainWindow::MainWindow(Core::System& system, std::unique_ptr<BootParameters> boo
 
   MinusReplay::SetPlaybackEndedCallback(
       [this] { QueueOnObject(this, [this] { OnMinusReplayEnded(); }); });
+  // The same as in main, for the next game.
+  connect(&Settings::Instance(), &Settings::EmulationStateChanged, this, [this](Core::State state) {
+    if (state == Core::State::Uninitialized && !m_exit_requested &&
+        !MinusReplay::FindLauncher().empty())
+    {
+      g_video_backend->StartPrewarm();
+    }
+  });
 
 #if defined(__unix__) || defined(__unix) || defined(__APPLE__)
   auto* daemon = new SignalDaemon(this);
@@ -1304,7 +1313,7 @@ void MainWindow::StartGame(std::unique_ptr<BootParameters>&& parameters)
   }
 
   if (parameters && std::holds_alternative<BootParameters::Executable>(parameters->parameters) &&
-      MinusHax::IsLauncher(std::get<BootParameters::Executable>(parameters->parameters).path))
+      MinusReplay::IsLauncher(std::get<BootParameters::Executable>(parameters->parameters).path))
   {
     const auto problem = MinusHax::FindLaunchProblem();
     if (problem && !ShowLaunchProblem(*problem))

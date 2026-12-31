@@ -135,7 +135,7 @@ static void EmuThread(Core::System& system, std::unique_ptr<BootParameters> boot
 
 bool GetIsThrottlerTempDisabled()
 {
-  return s_is_throttler_temp_disabled || MinusReplay::IsStartingPlayback();
+  return s_is_throttler_temp_disabled || MinusReplay::IsFastStarting();
 }
 
 void SetIsThrottlerTempDisabled(bool disable)
@@ -575,7 +575,9 @@ static void EmuThread(Core::System& system, std::unique_ptr<BootParameters> boot
   system.GetMovie().Init(*boot);
   Common::ScopeGuard movie_guard([&system] { system.GetMovie().Shutdown(); });
 
-  MinusReplay::Init();
+  const auto* const executable = std::get_if<BootParameters::Executable>(&boot->parameters);
+  MinusReplay::Init(executable && MinusReplay::IsLauncher(executable->path) &&
+                    !Core::WantsDeterminism());
 
   AudioCommon::InitSoundStream(system);
   Common::ScopeGuard audio_guard([&system] { AudioCommon::ShutdownSoundStream(system); });

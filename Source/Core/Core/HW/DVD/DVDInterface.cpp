@@ -1392,7 +1392,7 @@ void DVDInterface::ScheduleReads(u64 offset, u32 length, const DiscIO::Partition
   dvd_offset = Common::AlignDown(dvd_offset, DVD_ECC_BLOCK_SIZE);
   const u64 first_block = dvd_offset;
 
-  if (Config::Get(Config::MAIN_FAST_DISC_SPEED) || MinusReplay::IsStartingPlayback())
+  if (Config::Get(Config::MAIN_FAST_DISC_SPEED) || MinusReplay::IsFastStarting())
   {
     // The SUDTR setting makes us act as if all reads are buffered
     buffer_start = std::numeric_limits<u64>::min();

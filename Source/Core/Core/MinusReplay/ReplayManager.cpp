@@ -9,8 +9,10 @@
 #include <chrono>
 #include <cmath>
 #include <ctime>
+#include <filesystem>
 #include <memory>
 #include <mutex>
+#include <string_view>
 #include <utility>
 
 #include <fmt/chrono.h>
@@ -21,6 +23,7 @@
 #include "Common/FileUtil.h"
 #include "Common/IOFile.h"
 #include "Common/Logging/Log.h"
+#include "Common/StringUtil.h"
 #include "Common/Swap.h"
 #include "Common/TimeUtil.h"
 
@@ -42,7 +45,10 @@ const Config::Info<u32> SHOW_REPLAY_INPUT_PLAYERS{
 // For finding out why a replay goes out of sync. See ReplayDebug.
 const Config::Info<int> REPLAY_DEBUG{{Config::System::Main, "MinusHax", "ReplayDebug"}, 0};
 
-const std::array<HookAddress, 12> HOOK_ADDRESSES{{
+const Config::Info<bool> FAST_START{{Config::System::Main, "MinusHax", "FastStart"}, true};
+
+const std::array<HookAddress, 13> HOOK_ADDRESSES{{
+    {0x8002D1A0, "MinusReplay::Scene"},
     {0x806CAC24, "MinusReplay::StartupScreen"},
     {0x806DD610, "MinusReplay::BootSequence"},
     {0x806F1EE4, "MinusReplay::ReplaySequence"},
@@ -191,6 +197,12 @@ constexpr u8 STAGE_LOADER_FLAG_REPLAY = 'R';
 constexpr u32 STAGE_FILE = 0x8053F000;
 constexpr u32 STAGE_FILE_MAGIC = 0x53544558;  // "STEX"
 constexpr u32 ALTERNATE_STAGE = 0x800B9EA2;
+
+// gfSceneManager
+constexpr u32 SCENE_MANAGER_CURRENT = 0x4;
+constexpr u32 SCENE_NAME = 0x0;
+// scSelctCharacter: the menu, once its files are loaded. Until then the screen isn't updated.
+constexpr u32 CHARACTER_SELECT_MENU = 0x400;
 
 // scStrap, the scene with the logo that's shown while the game loads its common files
 constexpr u32 STARTUP_LANGUAGE = 0x2C;
@@ -758,7 +770,6 @@ public:
   // Presses the buttons of the replay in a live match.
   void WriteLiveInput(Memory& memory, u32 frame) const;
 
-  void OnStartupScreen(Memory& memory, u32 scene);
   // Returns whether the game should go to its replay mode.
   bool OnBootSequence();
   void OnReplaySequence(Memory& memory, u32 sequence);
@@ -829,22 +840,6 @@ std::vector<PlayerInputs> Player::GetInputs() const
   for (PlayerInputs& inputs : result)
     inputs.controller = m_replay.frames[*m_frame].controllers[inputs.player];
   return result;
-}
-
-void Player::OnStartupScreen(Memory& memory, u32 scene)
-{
-  if (m_phase != Phase::Boot || memory.Read32(scene + STARTUP_STATE) != STARTUP_STATE_LOGO)
-    return;
-
-  // The logo stays for 30 seconds, but the game is done loading long before that. This is how the
-  // game itself checks that, for languages with one more screen.
-  const u32 loader = memory.Read32(COMMON_FILE_LOADER);
-  const u32 language = memory.Read8(scene + STARTUP_LANGUAGE);
-  if (memory.Read8(loader + language + LOADER_DONE_FLAGS) == 0)
-    return;
-
-  NOTICE_LOG_FMT(CORE, "Replay: skipping the startup screen");
-  memory.Write32(scene + STARTUP_STATE, STARTUP_STATE_LOGO_DONE);
 }
 
 bool Player::OnBootSequence()
@@ -1322,17 +1317,48 @@ Recorder s_recorder;
 std::unique_ptr<Player> s_player;
 std::unique_ptr<ReplayDebug> s_debug;
 
-// When to stop hiding the game even though the match hasn't started, in ticks of the steady clock.
-// If something goes wrong, it should be visible. 0 if no replay is about to start.
+// When to stop hiding the game even though it isn't ready yet, in ticks of the steady clock. If
+// something goes wrong, it should be visible. 0 if the game isn't starting (anymore).
 std::atomic<std::chrono::steady_clock::rep> s_start_deadline = 0;
-constexpr std::chrono::seconds MAX_START_TIME{60};
+constexpr std::chrono::seconds MAX_REPLAY_START_TIME{60};
+// Without a replay, first wait for the game's first scene. If the launcher can't start the game, it
+// shows a message instead.
+constexpr std::chrono::seconds MAX_LAUNCH_TIME{15};
+constexpr std::chrono::seconds MAX_START_TIME{30};
+// Loading the save file takes about 70 frames. If it takes much longer, the game is asking
+// something, for example whether to create a save file.
+constexpr int MAX_SAVE_LOADING_FRAMES = 300;
 // The game needs a moment to show the first frame of the match.
 constexpr u32 FIRST_VISIBLE_FRAME = 2;
+
+// Only used on the CPU thread, or when it isn't running.
+bool s_skip_opening = false;
+bool s_has_scene = false;
+int s_save_loading_frames = 0;
 
 std::mutex s_mutex;
 std::optional<Replay> s_queued_replay;
 std::function<void()> s_playback_ended_callback;
 std::vector<PlayerInputs> s_playback_inputs;
+
+void SetStartDeadline(std::chrono::seconds time)
+{
+  s_start_deadline = (std::chrono::steady_clock::now() + time).time_since_epoch().count();
+}
+
+void EndFastStart(const char* reason)
+{
+  if (s_start_deadline.exchange(0) != 0)
+    NOTICE_LOG_FMT(CORE, "Fast start: {}", reason);
+}
+
+// Whether the current scene has something to show, after a start without a replay.
+bool IsSceneReady(const Memory& memory, u32 scene, std::string_view name)
+{
+  if (name == "scStrap" || name == "scBoot" || name == "scMemoryChange")
+    return false;
+  return name != "scSelctCharacter" || memory.Read32(scene + CHARACTER_SELECT_MENU) != 0;
+}
 
 void EndPlayback()
 {
@@ -1358,6 +1384,13 @@ std::string FindLauncher()
   return launchers.empty() ? std::string{} : launchers.front();
 }
 
+bool IsLauncher(std::string_view path)
+{
+  std::error_code error;
+  const auto folder = StringToPath(File::GetUserPath(D_LAUNCHERS_IDX));
+  return std::filesystem::equivalent(StringToPath(path).parent_path(), folder, error);
+}
+
 std::optional<ReadError> QueuePlayback(const std::string& path)
 {
   auto [replay, error] = ReadReplay(path);
@@ -1380,7 +1413,7 @@ void SetPlaybackEndedCallback(std::function<void()> callback)
   s_playback_ended_callback = std::move(callback);
 }
 
-bool IsStartingPlayback()
+bool IsFastStarting()
 {
   const auto deadline = s_start_deadline.load(std::memory_order_relaxed);
   return deadline != 0 &&
@@ -1389,7 +1422,7 @@ bool IsStartingPlayback()
 
 std::vector<PlayerInputs> GetPlaybackInputs()
 {
-  if (!Config::Get(SHOW_REPLAY_INPUTS) || IsStartingPlayback())
+  if (!Config::Get(SHOW_REPLAY_INPUTS) || IsFastStarting())
     return {};
   const u32 shown_players = Config::Get(SHOW_REPLAY_INPUT_PLAYERS);
   std::lock_guard lock{s_mutex};
@@ -1400,20 +1433,20 @@ std::vector<PlayerInputs> GetPlaybackInputs()
   return inputs;
 }
 
-void Init()
+void Init(bool can_start_fast)
 {
   std::lock_guard lock{s_mutex};
   s_playback_inputs.clear();
   s_player.reset();
   s_start_deadline = 0;
+  s_has_scene = false;
+  s_save_loading_frames = 0;
   if (s_queued_replay && !NetPlay::IsNetPlayRunning())
     s_player = std::make_unique<Player>(std::move(*s_queued_replay));
   s_queued_replay.reset();
-  if (s_player)
-  {
-    s_start_deadline =
-        (std::chrono::steady_clock::now() + MAX_START_TIME).time_since_epoch().count();
-  }
+  s_skip_opening = s_player || (can_start_fast && Config::Get(FAST_START));
+  if (s_skip_opening)
+    SetStartDeadline(s_player ? MAX_REPLAY_START_TIME : MAX_LAUNCH_TIME);
   if (Config::Get(REPLAY_DEBUG) != 0)
   {
     s_debug = std::make_unique<ReplayDebug>(!s_player ? "match" :
@@ -1426,17 +1459,59 @@ void Shutdown()
   s_debug.reset();
   s_recorder.Finish(nullptr, EndMethod::Interrupted);
   s_player.reset();
+  s_skip_opening = false;
   s_start_deadline = 0;
   std::lock_guard lock{s_mutex};
   s_playback_inputs.clear();
+}
+
+void HookScene(const Core::CPUThreadGuard& guard)
+{
+  // gfSceneManager::process, which the game calls on every frame
+  if (!IsFastStarting())
+    return;
+  const Memory memory{guard};
+  if (!IsHookValid(memory, 0x8002D1A0, 0x9421FFE0))
+    return;
+  const u32 scene =
+      memory.Read32(guard.GetSystem().GetPPCState().gpr[3] + SCENE_MANAGER_CURRENT);
+  if (scene == 0)
+    return;
+
+  std::array<u8, 20> name_buffer{};
+  memory.ReadBytes(memory.Read32(scene + SCENE_NAME), &name_buffer);
+  name_buffer.back() = 0;
+  const std::string_view name{reinterpret_cast<const char*>(name_buffer.data())};
+
+  if (!std::exchange(s_has_scene, true) && !s_player)
+    SetStartDeadline(MAX_START_TIME);
+
+  if (name == "scBoot" && ++s_save_loading_frames > MAX_SAVE_LOADING_FRAMES)
+    EndFastStart("the game shows a message");
+  // For replays, see HookInput.
+  else if (!s_player && IsSceneReady(memory, scene, name))
+    EndFastStart("ready");
 }
 
 void HookStartupScreen(const Core::CPUThreadGuard& guard)
 {
   // scStrap::process
   Memory memory{guard};
-  if (s_player && IsHookValid(memory, 0x806CAC24, 0x9421FFF0))
-    s_player->OnStartupScreen(memory, guard.GetSystem().GetPPCState().gpr[3]);
+  if (!s_skip_opening || !IsHookValid(memory, 0x806CAC24, 0x9421FFF0))
+    return;
+  const u32 scene = guard.GetSystem().GetPPCState().gpr[3];
+  if (memory.Read32(scene + STARTUP_STATE) != STARTUP_STATE_LOGO)
+    return;
+
+  // The logo stays for 30 seconds, but the game is done loading long before that. This is how the
+  // game itself checks that, for languages with one more screen.
+  const u32 loader = memory.Read32(COMMON_FILE_LOADER);
+  const u32 language = memory.Read8(scene + STARTUP_LANGUAGE);
+  if (memory.Read8(loader + language + LOADER_DONE_FLAGS) == 0)
+    return;
+
+  NOTICE_LOG_FMT(CORE, "Fast start: skipping the opening screen");
+  memory.Write32(scene + STARTUP_STATE, STARTUP_STATE_LOGO_DONE);
 }
 
 void HookBootSequence(const Core::CPUThreadGuard& guard)
@@ -1513,8 +1588,8 @@ void HookInput(const Core::CPUThreadGuard& guard)
   const bool is_playing = s_player && !s_player->IsLive();
   if (const auto frame = is_playing ? s_player->GetFrame() : s_recorder.GetFrame())
   {
-    if (*frame >= FIRST_VISIBLE_FRAME && s_start_deadline.exchange(0) != 0)
-      NOTICE_LOG_FMT(CORE, "Replay: showing the match");
+    if (*frame >= FIRST_VISIBLE_FRAME)
+      EndFastStart("showing the match");
     if (s_debug)
       s_debug->OnFrame(memory, *frame, seed);
   }

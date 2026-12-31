@@ -27,7 +27,7 @@ namespace HLE
 static std::map<u32, u32> s_hooked_addresses;
 
 // clang-format off
-constexpr std::array<Hook, 35> os_patches{{
+constexpr std::array<Hook, 36> os_patches{{
     // Placeholder, os_patches[0] is the "non-existent function" index
     {"FAKE_TO_SKIP_0",               HLE_Misc::UnimplementedFunction,       HookType::Replace, HookFlag::Generic},
 
@@ -62,6 +62,7 @@ constexpr std::array<Hook, 35> os_patches{{
     {"AppLoaderReport",              HLE_OS::HLE_GeneralDebugPrint,         HookType::Start,   HookFlag::Fixed}, // apploader needs OSReport-like function
 
     // Brawl Minus replays
+    {"MinusReplay::Scene",            MinusReplay::HookScene,                  HookType::Start,   HookFlag::Fixed},
     {"MinusReplay::StartupScreen",    MinusReplay::HookStartupScreen,          HookType::Start,   HookFlag::Fixed},
     {"MinusReplay::BootSequence",     MinusReplay::HookBootSequence,           HookType::Start,   HookFlag::Fixed},
     {"MinusReplay::ReplaySequence",   MinusReplay::HookReplaySequence,         HookType::Start,   HookFlag::Fixed},

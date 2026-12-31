@@ -594,7 +594,7 @@ TEST_F(MinusReplayHookTest, StartImmediately)
 
   // Without a replay, the game starts as usual.
   load_files(true);
-  EXPECT_FALSE(IsStartingPlayback());
+  EXPECT_FALSE(IsFastStarting());
   EXPECT_EQ(show_startup_screen(5), 5u);
 
   {
@@ -609,10 +609,10 @@ TEST_F(MinusReplayHookTest, StartImmediately)
   }
   MinusReplay::Shutdown();
   ASSERT_FALSE(QueuePlayback(m_path).has_value());
-  EXPECT_FALSE(IsStartingPlayback());
+  EXPECT_FALSE(IsFastStarting());
   MinusReplay::Init();
   PowerOn();
-  EXPECT_TRUE(IsStartingPlayback());
+  EXPECT_TRUE(IsFastStarting());
 
   // The startup screen goes away as soon as the files are loaded.
   load_files(false);
@@ -622,21 +622,101 @@ TEST_F(MinusReplayHookTest, StartImmediately)
   EXPECT_EQ(show_startup_screen(5), 0xFu);
 
   HookBootSequence(m_guard);
-  EXPECT_EQ(show_startup_screen(5), 5u);
   m_system.GetPPCState().gpr[3] = SEQUENCE;
   HookReplaySequence(m_guard);
   StartMatch(0);
-  EXPECT_TRUE(IsStartingPlayback());
+  EXPECT_TRUE(IsFastStarting());
   for (int i = 0; i < 3; ++i)
     Step(0);
-  EXPECT_FALSE(IsStartingPlayback());
+  EXPECT_FALSE(IsFastStarting());
 
   MinusReplay::Shutdown();
   ASSERT_FALSE(QueuePlayback(m_path).has_value());
   MinusReplay::Init();
-  EXPECT_TRUE(IsStartingPlayback());
+  EXPECT_TRUE(IsFastStarting());
   MinusReplay::Shutdown();
-  EXPECT_FALSE(IsStartingPlayback());
+  EXPECT_FALSE(IsFastStarting());
+}
+
+TEST_F(MinusReplayHookTest, StartsFastWithoutReplay)
+{
+  constexpr u32 MANAGER = 0x80180000;
+  constexpr u32 SCENE = 0x80180400;
+  constexpr u32 NAME = 0x80181000;
+  constexpr u32 LOADER = 0x80182000;
+  constexpr u32 MENU = SCENE + 0x400;
+
+  const auto start = [this](bool can_start_fast) {
+    MinusReplay::Shutdown();
+    MinusReplay::Init(can_start_fast);
+    PowerOn();
+    W32(0x8002D1A0, 0x9421FFE0);
+    W32(0x806CAC24, 0x9421FFF0);
+    W32(MENU, 0);
+  };
+  const auto run_scene = [this](const std::string& name, int frames = 1) {
+    W32(MANAGER + 4, name.empty() ? 0 : SCENE);
+    W32(SCENE, NAME);
+    m_memory.CopyToEmu(NAME, name.c_str(), name.size() + 1);
+    for (int i = 0; i < frames; ++i)
+    {
+      m_system.GetPPCState().gpr[3] = MANAGER;
+      HookScene(m_guard);
+    }
+    return IsFastStarting();
+  };
+  const auto show_startup_screen = [this](bool is_loaded) {
+    W32(0x80708C60, LOADER);
+    m_memory.Write_U8(3, SCENE + 0x2C);
+    m_memory.Write_U8(is_loaded, LOADER + 0x12);
+    W32(SCENE + 0x28, 5);
+    m_system.GetPPCState().gpr[3] = SCENE;
+    HookStartupScreen(m_guard);
+    return R32(SCENE + 0x28);
+  };
+
+  // Another game, or NetPlay
+  start(false);
+  EXPECT_FALSE(run_scene("scStrap"));
+  EXPECT_EQ(show_startup_screen(true), 5u);
+
+  // A normal start
+  start(true);
+  EXPECT_TRUE(IsFastStarting());
+  EXPECT_TRUE(run_scene(""));
+  EXPECT_TRUE(run_scene("scStrap", 1000));
+  EXPECT_EQ(show_startup_screen(false), 5u);
+  EXPECT_EQ(show_startup_screen(true), 0xFu);
+  EXPECT_TRUE(run_scene("scMemoryChange", 400));
+  EXPECT_TRUE(run_scene("scBoot", 100));
+  EXPECT_TRUE(run_scene("scMemoryChange"));
+  EXPECT_TRUE(run_scene("scSelctCharacter", 400));
+  W32(MENU, 0x81000000);
+  EXPECT_FALSE(run_scene("scSelctCharacter"));
+  // It's over for good.
+  EXPECT_FALSE(run_scene("scMemoryChange"));
+
+  // Any other scene has something to show right away.
+  start(true);
+  EXPECT_TRUE(run_scene("scStrap"));
+  EXPECT_FALSE(run_scene("scTitle"));
+
+  // The game asks whether it should create a save file.
+  start(true);
+  EXPECT_TRUE(run_scene("scBoot", 300));
+  EXPECT_FALSE(run_scene("scBoot"));
+
+  // Not the game yet
+  start(true);
+  W32(0x80000000, 0);
+  EXPECT_TRUE(run_scene("scTitle"));
+
+  Config::Init();
+  Config::SetCurrent(FAST_START, false);
+  start(true);
+  EXPECT_FALSE(IsFastStarting());
+  EXPECT_EQ(show_startup_screen(true), 5u);
+  Config::Shutdown();
 }
 
 TEST_F(MinusReplayHookTest, ShowInputs)

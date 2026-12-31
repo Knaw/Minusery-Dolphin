@@ -933,9 +933,9 @@ void Presenter::Present(PresentInfo* present_info)
   if (g_gfx->IsHeadless() || (!m_onscreen_ui && !m_xfb_entry))
     return;
 
-  // While the game starts up to play a replay, it runs much faster than the screen refreshes, and
-  // what it shows isn't of interest.
-  const bool hide_game = MinusReplay::IsStartingPlayback();
+  // While the game starts up, it runs much faster than the screen refreshes, and what it shows isn't
+  // of interest.
+  const bool hide_game = MinusReplay::IsFastStarting();
   if (hide_game)
   {
     const TimePoint now = Clock::now();

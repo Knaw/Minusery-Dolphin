@@ -267,12 +267,15 @@ int main(int argc, char* argv[])
     {
       boot = BootParameters::GenerateFromFile(MinusReplay::FindLauncher());
     }
-    if (boot)
-      g_video_backend->StartPrewarm();
-    else
+    if (!boot)
       MinusReplay::CancelQueuedPlayback();
     game_specified = true;
   }
+
+  // Loading the graphics drivers can take seconds, so start before a game is chosen. Without Brawl
+  // Minus, this is a normal Dolphin.
+  if (!MinusReplay::FindLauncher().empty())
+    g_video_backend->StartPrewarm();
 
   int retval;
 

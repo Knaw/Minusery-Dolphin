@@ -180,7 +180,7 @@ std::size_t Mixer::Mix(s16* samples, std::size_t num_samples)
   for (auto& mixer : m_gba_mixers)
     mixer.Mix(samples, num_samples);
 
-  if (MinusReplay::IsStartingPlayback())
+  if (MinusReplay::IsFastStarting())
     memset(samples, 0, num_samples * 2 * sizeof(s16));
 
   return num_samples;

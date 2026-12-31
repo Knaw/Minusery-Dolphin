@@ -506,13 +506,6 @@ std::optional<LaunchProblem> FindLaunchProblem()
   return std::nullopt;
 }
 
-bool IsLauncher(std::string_view path)
-{
-  std::error_code error;
-  const auto folder = StringToPath(File::GetUserPath(D_LAUNCHERS_IDX));
-  return std::filesystem::equivalent(StringToPath(path).parent_path(), folder, error);
-}
-
 PackageResult Package(const std::string& gct, std::span<const SourceFile> source_files)
 {
   if (!File::Exists(File::GetUserPath(F_WIISDCARDIMAGE_IDX)))

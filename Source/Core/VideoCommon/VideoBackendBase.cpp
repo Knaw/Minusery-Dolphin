@@ -248,6 +248,8 @@ void VideoBackendBase::ActivateBackend(const std::string& name)
   if (iter == backends.end())
     return;
 
+  if (g_video_backend && g_video_backend != iter->get())
+    g_video_backend->EndPrewarm();
   g_video_backend = iter->get();
 }
 

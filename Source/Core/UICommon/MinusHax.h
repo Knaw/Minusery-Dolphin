@@ -146,8 +146,6 @@ enum class LaunchProblem
   SDImageIncomplete,
 };
 std::optional<LaunchProblem> FindLaunchProblem();
-// Whether this is one of the launchers in the Launcher folder.
-bool IsLauncher(std::string_view path);
 
 enum class PackageResult
 {
