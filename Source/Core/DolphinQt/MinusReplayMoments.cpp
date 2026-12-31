@@ -844,7 +844,7 @@ void MinusReplayMoments::SetStatus(const MinusReplay::PlaybackStatus* status)
   m_timeline->SetPlayhead(status ? status->frame : std::nullopt);
   // The game may also play on after the moment.
   const bool is_paused = Core::GetState(Core::System::GetInstance()) == Core::State::Paused;
-  m_has_ended = status && status->has_ended && !status->is_match_over && is_paused;
+  m_has_ended = status && status->has_ended && status->range.last_frame && is_paused;
   QString text;
   if (status && status->is_seeking && status->frame)
   {

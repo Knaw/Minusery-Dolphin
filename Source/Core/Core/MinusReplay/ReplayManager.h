@@ -53,7 +53,7 @@ struct PlaybackRange
 std::optional<ReadError> QueuePlayback(const std::string& path, const PlaybackRange& range = {});
 void CancelQueuedPlayback();
 
-// Called from the CPU thread when the match is over, and again when the game leaves it.
+// Called from the CPU thread a moment after the end of a replay, when there's nothing left to see.
 void SetPlaybackEndedCallback(std::function<void()> callback);
 
 // Shows another part of the replay that's being played. The game runs from the start of the match,
@@ -62,7 +62,8 @@ void SetPlaybackEndedCallback(std::function<void()> callback);
 bool JumpTo(Core::System& system, const std::string& path, const PlaybackRange& range);
 // Whether to start over at the end of a range that isn't the whole match.
 void SetLoop(bool loop);
-// Called from the CPU thread at the end of a range that isn't the whole match, unless it's looped.
+// Called from the CPU thread on the last frame of a range, unless it's looped, and on the last
+// frame of the match.
 void SetRangeEndedCallback(std::function<void()> callback);
 
 struct PlaybackStatus
@@ -76,7 +77,7 @@ struct PlaybackStatus
   bool is_seeking = false;
   // Whether the last frame of the range was reached.
   bool has_ended = false;
-  // Whether the match is over, but the game hasn't left it yet. It's still possible to go back.
+  // Whether the last frame of the match was reached. It's still possible to go back.
   bool is_match_over = false;
 };
 PlaybackStatus GetPlaybackStatus();

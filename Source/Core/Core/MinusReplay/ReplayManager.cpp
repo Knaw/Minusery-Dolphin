@@ -1234,9 +1234,10 @@ bool Player::OnMatchEnd(Memory& memory, bool exited)
     m_original_rules.reset();
   }
 
-  if (exited)
-    m_frames_after_end = FRAMES_AFTER_END;
-  return exited;
+  if (!exited || m_frames_after_end >= FRAMES_AFTER_END)
+    return false;
+  m_frames_after_end = FRAMES_AFTER_END;
+  return true;
 }
 
 // Only used on the CPU thread, or when it isn't running.
@@ -1399,6 +1400,7 @@ private:
   std::optional<u32> m_frame;
   bool m_is_hidden = true;
   bool m_has_ended = false;
+  bool m_is_match_over = false;
   std::chrono::steady_clock::time_point m_hide_time;
 
   // The frames where we still want a save point.
@@ -1430,6 +1432,7 @@ void Seeker::SetRange(const PlaybackRange& range)
     m_range.last_frame = std::clamp(*m_range.last_frame, m_range.first_frame, last_frame);
   m_is_hidden = true;
   m_has_ended = false;
+  m_is_match_over = false;
   m_hide_time = std::chrono::steady_clock::now();
 
   std::lock_guard lock{s_mutex};
@@ -1480,10 +1483,13 @@ void Seeker::OnFrame(u32 frame)
     else
       HideGame(MAX_FRAME_TIME);
   }
-  else if (m_range.last_frame && frame >= *m_range.last_frame && !m_has_ended)
+  else if ((m_range.last_frame && frame >= *m_range.last_frame && !m_has_ended) ||
+           (frame + 1 >= m_frame_count && !m_is_match_over))
   {
+    // After this frame, the game would go on without inputs, or leave the match.
+    m_is_match_over = frame + 1 >= m_frame_count;
     m_has_ended = true;
-    if (s_loop)
+    if (s_loop && m_range.last_frame)
       JumpFromCPUThread(m_range);
     else
       RunCallback(s_range_ended_callback);
@@ -1499,6 +1505,7 @@ void Seeker::OnFrame(u32 frame)
   s_status.frame = frame;
   s_status.is_seeking = m_is_hidden;
   s_status.has_ended = m_has_ended;
+  s_status.is_match_over = m_is_match_over;
 }
 
 void Seeker::Show(u32 frame)
@@ -1568,12 +1575,8 @@ void Seeker::Jump(Core::System& system, const PlaybackRange& range)
   }
 }
 
-void EndPlayback(bool exited)
+void EndPlayback()
 {
-  {
-    std::lock_guard lock{s_mutex};
-    s_status.is_match_over = !exited;
-  }
   RunCallback(s_playback_ended_callback);
 }
 }  // namespace
@@ -1793,7 +1796,7 @@ void HookInput(const Core::CPUThreadGuard& guard)
       s_debug->OnFrame(memory, *frame, seed);
   }
   if (is_over)
-    EndPlayback(false);
+    EndPlayback();
 }
 
 void HookSyncCommand(const Core::CPUThreadGuard& guard)
@@ -1835,6 +1838,6 @@ void HookMatchExit(const Core::CPUThreadGuard& guard)
     return;
   s_recorder.Finish(&memory, EndMethod::NoContest);
   if (s_player && s_player->OnMatchEnd(memory, true))
-    EndPlayback(true);
+    EndPlayback();
 }
 }  // namespace MinusReplay

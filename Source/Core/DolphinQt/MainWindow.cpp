@@ -2345,13 +2345,8 @@ void MainWindow::ShowMinusReplays()
 
 void MainWindow::OnMinusReplayEnded()
 {
-  if (Core::IsUninitialized(m_system) || m_pending_boot != nullptr)
-    return;
-  // Pausing makes it possible to go back to a moment right away. If the game is unpaused, it leaves
-  // the match, and then there's nothing left to see.
-  if (IsMinusReplaysWindowVisible() && MinusReplay::GetPlaybackStatus().is_match_over)
-    Core::SetState(m_system, Core::State::Paused);
-  else  // There's nothing to lose, so don't ask for confirmation.
+  // There's nothing to lose, so don't ask for confirmation.
+  if (!Core::IsUninitialized(m_system) && m_pending_boot == nullptr)
     ForceStop();
 }
 
