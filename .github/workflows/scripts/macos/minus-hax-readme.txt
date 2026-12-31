@@ -22,6 +22,8 @@ Needs macOS 11 or later. Works on Intel and Apple silicon.
 4. Open Settings > Minus Hax and press "Compile and Package GCT" once, so that
    our codes are on the SD card. The app has everything it needs for that, no
    .asm files have to be copied.
+   Do this again after you change something there, such as "Follow the save file"
+   on the Unlocks page.
 
 Every match is recorded. Tools > Brawl Minus Replays plays them again and lists
 the best moments of each one. During a replay, the players' controllers are shown
