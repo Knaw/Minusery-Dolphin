@@ -19,5 +19,9 @@ Needs macOS 11 or later. Works on Intel and Apple silicon.
    In Settings > Graphics, choose Metal if a Windows backend was selected.
    Set up your controller again too.
 
+4. Open Settings > Minus Hax and press "Compile and Package GCT" once, so that
+   our codes are on the SD card. The app has everything it needs for that, no
+   .asm files have to be copied.
+
 If a game misbehaves on Apple silicon: select the app, choose File > Get Info,
 turn on "Open using Rosetta", and try again.
