@@ -11,6 +11,12 @@ class QLabel;
 class QLineEdit;
 class QPushButton;
 class QTableWidget;
+class QTimer;
+
+namespace MinusReplay
+{
+struct PlaybackRange;
+}
 
 // The list of recorded Brawl Minus matches, and the best moments of the selected one.
 class MinusReplaysWindow final : public QDialog
@@ -20,7 +26,7 @@ public:
   explicit MinusReplaysWindow(QWidget* parent = nullptr);
 
 signals:
-  void PlayReplay(const QString& path);
+  void PlayReplay(const QString& path, const MinusReplay::PlaybackRange& range);
 
 protected:
   void showEvent(QShowEvent* event) override;
@@ -33,6 +39,7 @@ private:
   void OnSelectionChanged();
   QString GetSelectedPath() const;
   void PlaySelected();
+  void UpdateStatus();
   void OpenFolder();
 
   QTableWidget* m_table;
@@ -43,4 +50,5 @@ private:
   QLabel* m_status;
   QPushButton* m_play_button;
   QPushButton* m_reload_button;
+  QTimer* m_status_timer;
 };

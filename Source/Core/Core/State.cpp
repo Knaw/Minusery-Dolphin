@@ -5,8 +5,10 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <future>
 #include <locale>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <shared_mutex>
 #include <string>
@@ -877,6 +879,71 @@ void LoadAs(Core::System& system, std::string filename)
   Core::RunOnCPUThread(system, [&system, filename = std::move(filename)]() mutable {
     LoadAsFromCore(system, std::move(filename));
   });
+}
+
+class MemoryState
+{
+public:
+  explicit MemoryState(Common::UniqueBuffer<u8> buffer)
+      : m_size(buffer.size()),
+        m_data(std::async(std::launch::async, &MemoryState::Compress, std::move(buffer)))
+  {
+  }
+
+  // Empty on failure.
+  Common::UniqueBuffer<u8> Decompress() const
+  {
+    const std::vector<char>& data = m_data.get();
+    Common::UniqueBuffer<u8> buffer(m_size);
+    const int size =
+        data.empty() ? -1 :
+                       LZ4_decompress_safe(data.data(), reinterpret_cast<char*>(buffer.data()),
+                                           static_cast<int>(data.size()), static_cast<int>(m_size));
+    if (size < 0 || static_cast<size_t>(size) != m_size)
+      buffer.reset();
+    return buffer;
+  }
+
+private:
+  static std::vector<char> Compress(Common::UniqueBuffer<u8> buffer)
+  {
+    if (buffer.size() > LZ4_MAX_INPUT_SIZE)
+      return {};
+    const int size = static_cast<int>(buffer.size());
+    std::vector<char> data(LZ4_compressBound(size));
+    data.resize(LZ4_compress_default(reinterpret_cast<const char*>(buffer.data()), data.data(),
+                                     size, static_cast<int>(data.size())));
+    data.shrink_to_fit();
+    return data;
+  }
+
+  size_t m_size;
+  // Compressing takes much longer than saving, so it's done while emulation goes on.
+  std::shared_future<std::vector<char>> m_data;
+};
+
+std::shared_ptr<const MemoryState> SaveToMemory(Core::System& system)
+{
+  Common::UniqueBuffer<u8> buffer{static_cast<std::size_t>(s_last_state_size) * 110 / 100};
+  const std::size_t size = SaveToBuffer(system, buffer);
+  if (size == 0)
+    return nullptr;
+  buffer.assign(buffer.extract().first, size);
+  return std::make_shared<const MemoryState>(std::move(buffer));
+}
+
+bool LoadFromMemory(Core::System& system, const MemoryState& state)
+{
+  if (!CheckIfStateLoadIsAllowed(system))
+    return false;
+
+  Common::UniqueBuffer<u8> buffer = state.Decompress();
+  if (buffer.empty() || !LoadFromBuffer(system, buffer))
+    return false;
+
+  if (s_on_after_load_callback)
+    s_on_after_load_callback();
+  return true;
 }
 
 void SetOnAfterLoadCallback(AfterLoadCallbackFunc callback)

@@ -22,6 +22,7 @@
 #include <QStringList>
 #include <QTableWidget>
 #include <QTableWidgetItem>
+#include <QTimer>
 #include <QUrl>
 #include <QVBoxLayout>
 
@@ -117,7 +118,7 @@ MinusReplaysWindow::MinusReplaysWindow(QWidget* parent) : QDialog(parent)
   m_status = new QLabel;
   m_status->setWordWrap(true);
 
-  m_play_button = new QPushButton(tr("Play"));
+  m_play_button = new QPushButton(tr("Play Match"));
   m_play_button->setDefault(true);
   m_reload_button = new NonDefaultQPushButton(tr("Refresh"));
   auto* const folder_button = new NonDefaultQPushButton(tr("Open Folder"));
@@ -152,11 +153,21 @@ MinusReplaysWindow::MinusReplaysWindow(QWidget* parent) : QDialog(parent)
   connect(folder_button, &QPushButton::clicked, this, &MinusReplaysWindow::OpenFolder);
   connect(&Settings::Instance(), &Settings::EmulationStateChanged, this,
           &MinusReplaysWindow::PrepareGraphics);
+  connect(m_moments, &MinusReplayMoments::WatchMoment, this,
+          [this](const MinusReplay::PlaybackRange& range) {
+            if (!m_moments_path.isEmpty())
+              emit PlayReplay(m_moments_path, range);
+          });
+
+  m_status_timer = new QTimer(this);
+  m_status_timer->setInterval(50);
+  connect(m_status_timer, &QTimer::timeout, this, &MinusReplaysWindow::UpdateStatus);
 }
 
 void MinusReplaysWindow::showEvent(QShowEvent* event)
 {
   QDialog::showEvent(event);
+  m_status_timer->start();
   Reload();
   PrepareGraphics();
 }
@@ -164,6 +175,7 @@ void MinusReplaysWindow::showEvent(QShowEvent* event)
 void MinusReplaysWindow::hideEvent(QHideEvent* event)
 {
   QDialog::hideEvent(event);
+  m_status_timer->stop();
   if (Core::IsUninitialized(Core::System::GetInstance()))
     g_video_backend->EndPrewarm();
 }
@@ -298,7 +310,14 @@ void MinusReplaysWindow::PlaySelected()
 {
   const QString path = GetSelectedPath();
   if (!path.isEmpty())
-    emit PlayReplay(path);
+    emit PlayReplay(path, {});
+}
+
+void MinusReplaysWindow::UpdateStatus()
+{
+  const MinusReplay::PlaybackStatus status = MinusReplay::GetPlaybackStatus();
+  const bool is_shown = !status.path.empty() && status.path == m_moments_path.toStdString();
+  m_moments->SetStatus(is_shown ? &status : nullptr);
 }
 
 void MinusReplaysWindow::OpenFolder()

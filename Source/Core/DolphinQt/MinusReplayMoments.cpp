@@ -19,11 +19,14 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPushButton>
 #include <QSignalBlocker>
 #include <QTableWidget>
 #include <QTableWidgetItem>
 #include <QToolTip>
 #include <QVBoxLayout>
+
+#include "DolphinQt/QtUtils/NonDefaultQPushButton.h"
 
 using MinusReplay::Moment;
 using MinusReplay::MomentKind;
@@ -207,6 +210,7 @@ void MinusReplayTimeline::SetReplay(const MinusReplay::Replay* replay)
   m_max_damage = 150;
   m_selected_rank = 0;
   m_hovered_frame.reset();
+  m_playhead.reset();
   if (replay)
   {
     m_frame_count = static_cast<u32>(replay->frames.size());
@@ -266,6 +270,12 @@ void MinusReplayTimeline::SetSelectedRank(int rank)
 {
   m_selected_rank = rank;
   update();
+}
+
+void MinusReplayTimeline::SetPlayhead(std::optional<u32> frame)
+{
+  if (std::exchange(m_playhead, frame) != frame)
+    update();
 }
 
 QSize MinusReplayTimeline::sizeHint() const
@@ -472,6 +482,13 @@ void MinusReplayTimeline::paintEvent(QPaintEvent*)
     painter.drawLine(x, plot.top(), x, plot.bottom() - LANE_GAP);
   }
 
+  if (m_playhead)
+  {
+    const int x = GetX(std::min(*m_playhead, m_frame_count - 1));
+    painter.fillRect(QRect{x - 2, plot.top(), 4, plot.height() - LANE_GAP}, surface);
+    painter.fillRect(QRect{x - 1, plot.top(), 2, plot.height() - LANE_GAP}, text_color);
+  }
+
   const auto draw_marker = [&](const RankedMoment& moment, bool has_number) {
     const bool is_selected = moment.rank == m_selected_rank;
     const QPoint center = GetMarkerCenter(moment);
@@ -544,6 +561,14 @@ void MinusReplayTimeline::mousePressEvent(QMouseEvent* event)
     emit MomentClicked(moment->rank);
 }
 
+void MinusReplayTimeline::mouseDoubleClickEvent(QMouseEvent* event)
+{
+  if (event->button() != Qt::LeftButton)
+    return;
+  if (const RankedMoment* const moment = GetMomentAt(event->pos()))
+    emit MomentDoubleClicked(moment->rank);
+}
+
 void MinusReplayTimeline::mouseMoveEvent(QMouseEvent* event)
 {
   setCursor(GetMomentAt(event->pos()) ? Qt::PointingHandCursor : Qt::ArrowCursor);
@@ -598,11 +623,28 @@ MinusReplayMoments::MinusReplayMoments(QWidget* parent) : QWidget(parent)
   m_table->horizontalHeader()->setHighlightSections(false);
   m_table->horizontalHeader()->setSectionResizeMode(COLUMN_TEXT, QHeaderView::Stretch);
 
+  m_watch_button = new NonDefaultQPushButton(tr("Watch Moment"));
+  m_previous_button = new NonDefaultQPushButton(tr("Previous"));
+  m_previous_button->setToolTip(tr("Watch the moment above this one in the list"));
+  m_next_button = new NonDefaultQPushButton(tr("Next"));
+  m_next_button->setToolTip(tr("Watch the moment below this one in the list"));
+  m_loop = new QCheckBox(tr("Loop"));
+  m_loop->setToolTip(tr("Play the moment again and again"));
+  m_status = new QLabel;
+
+  auto* const button_layout = new QHBoxLayout;
+  button_layout->addWidget(m_watch_button);
+  button_layout->addWidget(m_previous_button);
+  button_layout->addWidget(m_next_button);
+  button_layout->addWidget(m_loop);
+  button_layout->addWidget(m_status, 1);
+
   auto* const layout = new QVBoxLayout{this};
   layout->setContentsMargins(0, 0, 0, 0);
   layout->addLayout(filter_layout);
   layout->addWidget(m_timeline);
   layout->addWidget(m_table, 1);
+  layout->addLayout(button_layout);
 
   connect(m_player_filter, &QComboBox::currentIndexChanged, this, &MinusReplayMoments::UpdateList);
   connect(m_kind_filter, &QComboBox::currentIndexChanged, this, &MinusReplayMoments::UpdateList);
@@ -611,6 +653,15 @@ MinusReplayMoments::MinusReplayMoments(QWidget* parent) : QWidget(parent)
   connect(m_table, &QTableWidget::itemSelectionChanged, this,
           &MinusReplayMoments::OnSelectionChanged);
   connect(m_timeline, &MinusReplayTimeline::MomentClicked, this, &MinusReplayMoments::SelectRank);
+  connect(m_timeline, &MinusReplayTimeline::MomentDoubleClicked, this, [this](int rank) {
+    SelectRank(rank);
+    Watch();
+  });
+  connect(m_table, &QTableWidget::itemDoubleClicked, this, &MinusReplayMoments::Watch);
+  connect(m_watch_button, &QPushButton::clicked, this, &MinusReplayMoments::Watch);
+  connect(m_previous_button, &QPushButton::clicked, this, [this] { Step(-1); });
+  connect(m_next_button, &QPushButton::clicked, this, [this] { Step(1); });
+  connect(m_loop, &QCheckBox::toggled, this, &MinusReplay::SetLoop);
 
   SetReplay({});
 }
@@ -720,6 +771,58 @@ void MinusReplayMoments::OnSelectionChanged()
   const int rank =
       items.empty() ? 0 : m_table->item(items.front()->row(), COLUMN_RANK)->data(RANK_ROLE).toInt();
   m_timeline->SetSelectedRank(rank);
+  UpdateButtons();
+}
+
+void MinusReplayMoments::UpdateButtons()
+{
+  const int row = m_table->currentRow();
+  const bool has_selection = !m_table->selectedItems().empty();
+  m_watch_button->setEnabled(has_selection);
+  m_previous_button->setEnabled(has_selection && row > 0);
+  m_next_button->setEnabled(has_selection && row + 1 < m_table->rowCount());
+}
+
+void MinusReplayMoments::Watch()
+{
+  const QList<QTableWidgetItem*> items = m_table->selectedItems();
+  if (items.empty())
+    return;
+  const int rank = m_table->item(items.front()->row(), COLUMN_RANK)->data(RANK_ROLE).toInt();
+  const auto moment = std::ranges::find(m_moments, rank, &RankedMoment::rank);
+  if (moment != m_moments.end())
+    emit WatchMoment({moment->moment.first_frame, moment->moment.last_frame});
+}
+
+void MinusReplayMoments::Step(int step)
+{
+  const int row = m_table->currentRow() + step;
+  if (row < 0 || row >= m_table->rowCount())
+    return;
+  m_table->selectRow(row);
+  m_table->scrollToItem(m_table->item(row, COLUMN_RANK));
+  Watch();
+}
+
+void MinusReplayMoments::SetStatus(const MinusReplay::PlaybackStatus* status)
+{
+  m_timeline->SetPlayhead(status ? status->frame : std::nullopt);
+  QString text;
+  if (status && status->is_seeking && status->frame)
+  {
+    text = tr("Going to %1, now at %2")
+               .arg(FormatTime(status->range.first_frame), FormatTime(*status->frame));
+  }
+  else if (status && status->is_seeking)
+  {
+    text = tr("Starting the match...");
+  }
+  else if (status && status->has_ended && !m_loop->isChecked())
+  {
+    text = tr("Paused at the end of the moment");
+  }
+  if (m_status->text() != text)
+    m_status->setText(text);
 }
 
 void MinusReplayMoments::SelectRank(int rank)

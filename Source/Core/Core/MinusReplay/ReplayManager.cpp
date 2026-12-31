@@ -21,13 +21,16 @@
 #include "Common/FileUtil.h"
 #include "Common/IOFile.h"
 #include "Common/Logging/Log.h"
+#include "Common/StringUtil.h"
 #include "Common/Swap.h"
 #include "Common/TimeUtil.h"
 
 #include "Core/Core.h"
 #include "Core/HW/Memmap.h"
+#include "Core/MinusReplay/ReplaySeek.h"
 #include "Core/NetPlayProto.h"
 #include "Core/PowerPC/PowerPC.h"
+#include "Core/State.h"
 #include "Core/System.h"
 
 #include "VideoCommon/OnScreenDisplay.h"
@@ -37,6 +40,9 @@ namespace MinusReplay
 const Config::Info<bool> RECORD_REPLAYS{{Config::System::Main, "MinusHax", "RecordReplays"}, true};
 // For finding out why a replay goes out of sync. See ReplayDebug.
 const Config::Info<int> REPLAY_DEBUG{{Config::System::Main, "MinusHax", "ReplayDebug"}, 0};
+// For testing. A list of frames to go to one after the other, for instance "600,1200,600".
+const Config::Info<std::string> REPLAY_DEBUG_JUMPS{
+    {Config::System::Main, "MinusHax", "ReplayDebugJumps"}, ""};
 
 const std::array<HookAddress, 12> HOOK_ADDRESSES{{
     {0x806CAC24, "MinusReplay::StartupScreen"},
@@ -741,10 +747,14 @@ void Recorder::Finish(const Memory* memory, EndMethod end_method)
   }
 }
 
+// Copies of this are part of save points.
 class Player
 {
 public:
-  explicit Player(Replay replay) : m_replay(std::move(replay)) {}
+  explicit Player(std::shared_ptr<const Replay> replay)
+      : m_replay_data(std::move(replay)), m_replay(*m_replay_data)
+  {
+  }
 
   bool IsMatchRunning() const { return m_phase == Phase::Match; }
   bool IsLive() const { return m_is_live; }
@@ -778,7 +788,8 @@ private:
   void CheckSync(const Memory& memory, u32 frame);
   void WriteFrameMemory(Memory& memory, const std::vector<MemoryBlock>& blocks);
 
-  Replay m_replay;
+  std::shared_ptr<const Replay> m_replay_data;
+  const Replay& m_replay;
   Phase m_phase = Phase::Boot;
   std::optional<std::pair<u32, std::array<u8, RULES_SIZE>>> m_original_rules;
   bool m_received_input = false;
@@ -1295,19 +1306,271 @@ constexpr std::chrono::seconds MAX_START_TIME{60};
 // The game needs a moment to show the first frame of the match.
 constexpr u32 FIRST_VISIBLE_FRAME = 2;
 
-std::mutex s_mutex;
-std::optional<Replay> s_queued_replay;
-std::function<void()> s_playback_ended_callback;
+// While a replay runs to the part to show, this is how long to wait for its next frame.
+constexpr std::chrono::seconds MAX_FRAME_TIME{10};
+// How many frames to wait for a save point. Usually it's only a few.
+constexpr u32 MAX_SAVE_TIME = 120;
 
-void EndPlayback()
+struct QueuedReplay
+{
+  std::string path;
+  std::shared_ptr<const Replay> replay;
+  PlaybackRange range;
+};
+
+std::mutex s_mutex;
+std::optional<QueuedReplay> s_queued_replay;
+std::function<void()> s_playback_ended_callback;
+std::function<void()> s_range_ended_callback;
+PlaybackStatus s_status;
+// For a jump from before the CPU thread was running.
+std::optional<PlaybackRange> s_pending_range;
+std::atomic<bool> s_loop = false;
+
+SeekFunctions GetSeekFunctions()
+{
+  SeekFunctions functions;
+  functions.queue_job = [](std::function<void(Core::System&)> job) {
+    // The CPU thread can't run this by itself, because it's in the middle of a block of code.
+    Core::QueueHostJob(
+        [job = std::move(job)](Core::System& system) {
+          Core::RunOnCPUThread(system, [&system, job] { job(system); });
+        },
+        false);
+  };
+  functions.save = [](Core::System& system) { return State::SaveToMemory(system); };
+  functions.load = [](Core::System& system, const void* state) {
+    return State::LoadFromMemory(system, *static_cast<const State::MemoryState*>(state));
+  };
+  return functions;
+}
+SeekFunctions s_seek_functions = GetSeekFunctions();
+
+void RunCallback(const std::function<void()>& callback_to_run)
 {
   std::function<void()> callback;
   {
     std::lock_guard lock{s_mutex};
-    callback = s_playback_ended_callback;
+    callback = callback_to_run;
   }
   if (callback)
     callback();
+}
+
+void HideGame(std::chrono::seconds max_time)
+{
+  s_start_deadline = (std::chrono::steady_clock::now() + max_time).time_since_epoch().count();
+}
+
+// Makes the save points, and brings the game to the part of the replay to show. Only used on the
+// CPU thread, or when it isn't running.
+class Seeker
+{
+public:
+  Seeker(const Replay& replay, const PlaybackRange& range)
+      : m_frame_count(static_cast<u32>(replay.frames.size())), m_wanted(ChooseSavePoints(replay))
+  {
+    SetRange(range);
+    for (const std::string& frame : SplitString(Config::Get(REPLAY_DEBUG_JUMPS), ','))
+    {
+      if (u32 value; TryParse(frame, &value))
+        m_debug_jumps.push_back(value);
+    }
+  }
+
+  // Before every frame of the replay.
+  void OnFrame(u32 frame);
+  void Jump(Core::System& system, const PlaybackRange& range);
+  void MakeSavePoint(Core::System& system);
+
+private:
+  struct SavePoint
+  {
+    u32 frame;
+    std::shared_ptr<const Player> player;
+    std::shared_ptr<const void> state;
+  };
+
+  void SetRange(const PlaybackRange& range);
+  bool WantsSavePoint(u32 frame);
+  void Show(u32 frame);
+
+  u32 m_frame_count;
+  PlaybackRange m_range;
+  std::optional<u32> m_frame;
+  bool m_is_hidden = true;
+  bool m_has_ended = false;
+  std::chrono::steady_clock::time_point m_hide_time;
+
+  // The frames where we still want a save point.
+  std::vector<u32> m_wanted;
+  // In order.
+  std::vector<SavePoint> m_save_points;
+  std::optional<u32> m_save_request;
+
+  std::vector<u32> m_debug_jumps;
+  u32 m_debug_frames = 0;
+};
+
+std::unique_ptr<Seeker> s_seeker;
+
+void JumpFromCPUThread(const PlaybackRange& range)
+{
+  s_seek_functions.queue_job([range](Core::System& system) {
+    if (s_seeker)
+      s_seeker->Jump(system, range);
+  });
+}
+
+void Seeker::SetRange(const PlaybackRange& range)
+{
+  const u32 last_frame = m_frame_count - 1;
+  m_range = range;
+  m_range.first_frame = std::min(m_range.first_frame, last_frame);
+  if (m_range.last_frame)
+    m_range.last_frame = std::clamp(*m_range.last_frame, m_range.first_frame, last_frame);
+  m_is_hidden = true;
+  m_has_ended = false;
+  m_hide_time = std::chrono::steady_clock::now();
+
+  std::lock_guard lock{s_mutex};
+  s_status.range = m_range;
+  s_status.is_seeking = true;
+  s_status.has_ended = false;
+}
+
+bool Seeker::WantsSavePoint(u32 frame)
+{
+  const auto wanted = std::ranges::find_if(m_wanted, [frame](u32 wanted_frame) {
+    return frame >= wanted_frame && frame - wanted_frame < MAX_SAVE_TIME;
+  });
+  if (wanted == m_wanted.end())
+    return false;
+  m_wanted.erase(wanted);
+  return true;
+}
+
+void Seeker::OnFrame(u32 frame)
+{
+  std::optional<PlaybackRange> pending_range;
+  {
+    std::lock_guard lock{s_mutex};
+    pending_range = std::exchange(s_pending_range, std::nullopt);
+  }
+  if (pending_range)
+    SetRange(*pending_range);
+
+  m_frame = frame;
+  if (m_is_hidden)
+  {
+    // Making a save point stops the game for a moment, so it's only done while nobody is watching.
+    if (!m_save_request && frame >= FIRST_VISIBLE_FRAME && WantsSavePoint(frame))
+    {
+      m_save_request = frame;
+      s_seek_functions.queue_job([](Core::System& system) {
+        if (s_seeker)
+          s_seeker->MakeSavePoint(system);
+      });
+    }
+    if (m_save_request && frame - *m_save_request >= MAX_SAVE_TIME)
+      m_save_request.reset();
+
+    if (frame >= std::max(m_range.first_frame, FIRST_VISIBLE_FRAME) && !m_save_request)
+      Show(frame);
+    else
+      HideGame(MAX_FRAME_TIME);
+  }
+  else if (m_range.last_frame && frame >= *m_range.last_frame && !m_has_ended)
+  {
+    m_has_ended = true;
+    if (s_loop)
+      JumpFromCPUThread(m_range);
+    else
+      RunCallback(s_range_ended_callback);
+  }
+  else if (!m_debug_jumps.empty() && ++m_debug_frames >= 60)
+  {
+    m_debug_frames = 0;
+    JumpFromCPUThread({m_debug_jumps.front(), std::nullopt});
+    m_debug_jumps.erase(m_debug_jumps.begin());
+  }
+
+  std::lock_guard lock{s_mutex};
+  s_status.frame = frame;
+  s_status.is_seeking = m_is_hidden;
+  s_status.has_ended = m_has_ended;
+}
+
+void Seeker::Show(u32 frame)
+{
+  m_is_hidden = false;
+  s_start_deadline = 0;
+  const std::chrono::duration<double> time = std::chrono::steady_clock::now() - m_hide_time;
+  NOTICE_LOG_FMT(CORE, "Replay: showing the match from frame {}, after {:.2f} s", frame,
+                 time.count());
+}
+
+void Seeker::MakeSavePoint(Core::System& system)
+{
+  if (!std::exchange(m_save_request, std::nullopt) || !m_frame || !s_player ||
+      !s_player->IsMatchRunning())
+  {
+    return;
+  }
+
+  const auto start = std::chrono::steady_clock::now();
+  std::shared_ptr<const void> state = s_seek_functions.save(system);
+  if (!state)
+  {
+    WARN_LOG_FMT(CORE, "Replay: could not make a save point on frame {}", *m_frame);
+    return;
+  }
+  const auto position = std::ranges::upper_bound(m_save_points, *m_frame, {}, &SavePoint::frame);
+  m_save_points.insert(
+      position, SavePoint{*m_frame, std::make_shared<const Player>(*s_player), std::move(state)});
+  const std::chrono::duration<double, std::milli> time = std::chrono::steady_clock::now() - start;
+  NOTICE_LOG_FMT(CORE, "Replay: save point on frame {}, {:.0f} ms", *m_frame, time.count());
+}
+
+void Seeker::Jump(Core::System& system, const PlaybackRange& range)
+{
+  SetRange(range);
+  // The game hasn't got to the match yet.
+  if (!m_frame || !s_player)
+    return;
+
+  HideGame(MAX_FRAME_TIME);
+  if (const auto request = std::exchange(m_save_request, std::nullopt))
+    m_wanted.push_back(*request);
+  std::vector<u32> frames;
+  for (const SavePoint& save_point : m_save_points)
+    frames.push_back(save_point.frame);
+  // Once the match is over, there's no way but back.
+  const auto current_frame = s_player->IsMatchRunning() ? m_frame : std::nullopt;
+  const std::optional<size_t> index = FindSavePoint(frames, current_frame, m_range.first_frame);
+  NOTICE_LOG_FMT(CORE, "Replay: going from frame {} to {}, {}", *m_frame, m_range.first_frame,
+                 index ? fmt::format("with the save point on frame {}", frames[*index]) :
+                         "without a save point");
+  if (index)
+  {
+    const SavePoint& save_point = m_save_points[*index];
+    if (s_seek_functions.load(system, save_point.state.get()))
+    {
+      s_player = std::make_unique<Player>(*save_point.player);
+      m_frame = save_point.frame;
+      return;
+    }
+  }
+  if (index || !current_frame || *current_frame > m_range.first_frame)
+  {
+    OSD::AddMessage("Could not go to that part of the replay", OSD::Duration::NORMAL,
+                    OSD::Color::RED);
+  }
+}
+
+void EndPlayback()
+{
+  RunCallback(s_playback_ended_callback);
 }
 }  // namespace
 
@@ -1323,13 +1586,13 @@ std::string FindLauncher()
   return launchers.empty() ? std::string{} : launchers.front();
 }
 
-std::optional<ReadError> QueuePlayback(const std::string& path)
+std::optional<ReadError> QueuePlayback(const std::string& path, const PlaybackRange& range)
 {
   auto [replay, error] = ReadReplay(path);
   if (!replay)
     return error;
   std::lock_guard lock{s_mutex};
-  s_queued_replay = std::move(replay);
+  s_queued_replay = QueuedReplay{path, std::make_shared<const Replay>(std::move(*replay)), range};
   return std::nullopt;
 }
 
@@ -1345,6 +1608,49 @@ void SetPlaybackEndedCallback(std::function<void()> callback)
   s_playback_ended_callback = std::move(callback);
 }
 
+bool JumpTo(Core::System& system, const std::string& path, const PlaybackRange& range)
+{
+  {
+    std::lock_guard lock{s_mutex};
+    if (s_status.path.empty() || s_status.path != path)
+      return false;
+    if (Core::GetState(system) == Core::State::Starting)
+    {
+      s_pending_range = range;
+      return true;
+    }
+  }
+  if (!Core::IsRunning(system) && !Core::IsCPUThread())
+    return false;
+  Core::RunOnCPUThread(system, [&system, range] {
+    if (s_seeker)
+      s_seeker->Jump(system, range);
+  });
+  return true;
+}
+
+void SetLoop(bool loop)
+{
+  s_loop = loop;
+}
+
+void SetRangeEndedCallback(std::function<void()> callback)
+{
+  std::lock_guard lock{s_mutex};
+  s_range_ended_callback = std::move(callback);
+}
+
+PlaybackStatus GetPlaybackStatus()
+{
+  std::lock_guard lock{s_mutex};
+  return s_status;
+}
+
+void SetSeekFunctions(std::optional<SeekFunctions> functions)
+{
+  s_seek_functions = functions ? std::move(*functions) : GetSeekFunctions();
+}
+
 bool IsStartingPlayback()
 {
   const auto deadline = s_start_deadline.load(std::memory_order_relaxed);
@@ -1354,16 +1660,26 @@ bool IsStartingPlayback()
 
 void Init()
 {
-  std::lock_guard lock{s_mutex};
+  s_seeker.reset();
   s_player.reset();
   s_start_deadline = 0;
-  if (s_queued_replay && !NetPlay::IsNetPlayRunning())
-    s_player = std::make_unique<Player>(std::move(*s_queued_replay));
-  s_queued_replay.reset();
-  if (s_player)
+  std::optional<QueuedReplay> queued;
   {
-    s_start_deadline =
-        (std::chrono::steady_clock::now() + MAX_START_TIME).time_since_epoch().count();
+    std::lock_guard lock{s_mutex};
+    queued = std::exchange(s_queued_replay, std::nullopt);
+    s_status = {};
+    s_pending_range.reset();
+    if (queued && !NetPlay::IsNetPlayRunning())
+      s_status.path = queued->path;
+    else
+      queued.reset();
+  }
+  if (queued)
+  {
+    s_player = std::make_unique<Player>(queued->replay);
+    if (!s_player->IsLive())
+      s_seeker = std::make_unique<Seeker>(*queued->replay, queued->range);
+    HideGame(MAX_START_TIME);
   }
   if (Config::Get(REPLAY_DEBUG) != 0)
   {
@@ -1376,8 +1692,11 @@ void Shutdown()
 {
   s_debug.reset();
   s_recorder.Finish(nullptr, EndMethod::Interrupted);
+  s_seeker.reset();
   s_player.reset();
   s_start_deadline = 0;
+  std::lock_guard lock{s_mutex};
+  s_status = {};
 }
 
 void HookStartupScreen(const Core::CPUThreadGuard& guard)
@@ -1462,7 +1781,9 @@ void HookInput(const Core::CPUThreadGuard& guard)
   const bool is_playing = s_player && !s_player->IsLive();
   if (const auto frame = is_playing ? s_player->GetFrame() : s_recorder.GetFrame())
   {
-    if (*frame >= FIRST_VISIBLE_FRAME && s_start_deadline.exchange(0) != 0)
+    if (is_playing && s_seeker)
+      s_seeker->OnFrame(*frame);
+    else if (*frame >= FIRST_VISIBLE_FRAME && s_start_deadline.exchange(0) != 0)
       NOTICE_LOG_FMT(CORE, "Replay: showing the match");
     if (s_debug)
       s_debug->OnFrame(memory, *frame, seed);

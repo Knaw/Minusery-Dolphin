@@ -308,6 +308,8 @@ MainWindow::MainWindow(Core::System& system, std::unique_ptr<BootParameters> boo
 
   MinusReplay::SetPlaybackEndedCallback(
       [this] { QueueOnObject(this, [this] { OnMinusReplayEnded(); }); });
+  MinusReplay::SetRangeEndedCallback(
+      [this] { QueueOnObject(this, [this] { OnMinusReplayRangeEnded(); }); });
 
 #if defined(__unix__) || defined(__unix) || defined(__APPLE__)
   auto* daemon = new SignalDaemon(this);
@@ -2336,13 +2338,30 @@ void MainWindow::OnMinusReplayEnded()
     ForceStop();
 }
 
-void MainWindow::PlayMinusReplay(const QString& path)
+void MainWindow::OnMinusReplayRangeEnded()
+{
+  // Someone may have picked another moment since. Pausing instead of stopping keeps the save points
+  // for the next moment, and it's also possible to unpause and watch the rest of the match.
+  if (MinusReplay::GetPlaybackStatus().has_ended && Core::IsRunning(m_system))
+    Core::SetState(m_system, Core::State::Paused);
+}
+
+void MainWindow::PlayMinusReplay(const QString& path, const MinusReplay::PlaybackRange& range)
 {
   if (NetPlay::IsNetPlayRunning())
   {
     ModalMessageBox::critical(this, tr("Error"),
                               tr("Replays can't be played while a NetPlay session is active."));
     return;
+  }
+
+  // Going to another part of the same replay is much faster than starting the game again.
+  if (m_pending_boot == nullptr && MinusReplay::GetPlaybackStatus().path == path.toStdString())
+  {
+    if (Core::GetState(m_system) == Core::State::Paused)
+      Core::SetState(m_system, Core::State::Running);
+    if (MinusReplay::JumpTo(m_system, path.toStdString(), range))
+      return;
   }
 
   const std::string launcher = MinusReplay::FindLauncher();
@@ -2360,7 +2379,7 @@ void MainWindow::PlayMinusReplay(const QString& path)
   if (!boot_parameters)
     return;
 
-  if (const auto error = MinusReplay::QueuePlayback(path.toStdString()))
+  if (const auto error = MinusReplay::QueuePlayback(path.toStdString(), range))
   {
     ModalMessageBox::critical(this, tr("Error"), GetReplayErrorText(*error));
     return;

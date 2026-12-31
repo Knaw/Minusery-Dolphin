@@ -66,6 +66,11 @@ namespace Core
 class System;
 }
 
+namespace MinusReplay
+{
+struct PlaybackRange;
+}
+
 namespace DiscIO
 {
 enum class Region;
@@ -194,8 +199,9 @@ private:
   void ShowMemcardManager();
   void ShowResourcePackManager();
   void ShowCheatsManager();
-  void PlayMinusReplay(const QString& path);
+  void PlayMinusReplay(const QString& path, const MinusReplay::PlaybackRange& range);
   void OnMinusReplayEnded();
+  void OnMinusReplayRangeEnded();
   void ShowRiivolutionBootWidget(const UICommon::GameFile& game);
 
 #ifdef USE_RETRO_ACHIEVEMENTS
