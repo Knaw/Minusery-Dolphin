@@ -40,7 +40,7 @@ enum Button : u16
 // The size of the drawing, in its own units. There's no controller around the buttons, only the
 // parts that move, so that they can be large and hide little of the game.
 constexpr ImVec2 WIDE_SIZE{100, 56};
-// With the sticks above the buttons.
+// With the buttons above the sticks.
 constexpr ImVec2 TALL_SIZE{50, 80};
 
 // Where the game shows the players' damage, as parts of the picture's width and height.
@@ -168,11 +168,11 @@ public:
     DrawTrigger({3.6f, 5}, {12, 5}, input.trigger_l, (input.buttons & BUTTON_L) != 0);
     DrawTrigger({46.4f, 5}, {38, 5}, input.trigger_r, (input.buttons & BUTTON_R) != 0);
     DrawName({25, 5}, 3.2f, player_color, "P" + std::to_string(player.player + 1));
-    DrawDirections({8, 55}, input.buttons, history);
-    DrawStart({37, 17.5f}, input.buttons, history);
-    DrawButtons({31, 66}, {40.5f, 48}, input.buttons, history);
-    DrawStick({17, 29}, 13, 7.8f, player_color, {input.stick_x, input.stick_y});
-    DrawStick({40.5f, 33}, 8, 4.8f, C_STICK_COLOR, {input.c_stick_x, input.c_stick_y});
+    DrawDirections({8, 23}, input.buttons, history);
+    DrawStart({33, 49.5f}, input.buttons, history);
+    DrawButtons({31, 34}, {40.5f, 16}, input.buttons, history);
+    DrawStick({17, 64.5f}, 13, 7.8f, player_color, {input.stick_x, input.stick_y});
+    DrawStick({40.5f, 63}, 8, 4.8f, C_STICK_COLOR, {input.c_stick_x, input.c_stick_y});
   }
 
 private:
