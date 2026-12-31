@@ -5,28 +5,23 @@
 
 #include <algorithm>
 #include <string>
-#include <utility>
 #include <vector>
 
 #include <QAbstractItemView>
-#include <QCoreApplication>
 #include <QDateTime>
 #include <QDesktopServices>
 #include <QDir>
 #include <QFileInfo>
 #include <QHBoxLayout>
 #include <QHeaderView>
-#include <QHideEvent>
 #include <QLabel>
 #include <QLineEdit>
 #include <QLocale>
 #include <QPushButton>
-#include <QScreen>
 #include <QSplitter>
 #include <QStringList>
 #include <QTableWidget>
 #include <QTableWidgetItem>
-#include <QTimer>
 #include <QUrl>
 #include <QVBoxLayout>
 
@@ -40,7 +35,6 @@
 
 #include "DolphinQt/MinusReplayMoments.h"
 #include "DolphinQt/QtUtils/NonDefaultQPushButton.h"
-#include "DolphinQt/Resources.h"
 #include "DolphinQt/Settings.h"
 
 #include "VideoCommon/VideoBackendBase.h"
@@ -98,8 +92,6 @@ QString GetLength(const MinusReplay::Summary& replay)
 MinusReplaysWindow::MinusReplaysWindow(QWidget* parent) : QDialog(parent)
 {
   setWindowTitle(tr("Brawl Minus Replays"));
-  setWindowIcon(Resources::GetAppIcon());
-  setAttribute(Qt::WA_QuitOnClose, false);
   resize(940, 760);
 
   m_table = new QTableWidget;
@@ -125,33 +117,31 @@ MinusReplaysWindow::MinusReplaysWindow(QWidget* parent) : QDialog(parent)
   m_status = new QLabel;
   m_status->setWordWrap(true);
 
-  m_play_button = new QPushButton(tr("Play Match"));
+  m_play_button = new QPushButton(tr("Play"));
   m_play_button->setDefault(true);
   m_reload_button = new NonDefaultQPushButton(tr("Refresh"));
   auto* const folder_button = new NonDefaultQPushButton(tr("Open Folder"));
 
-  m_buttons = new QWidget;
-  auto* const button_layout = new QHBoxLayout{m_buttons};
-  button_layout->setContentsMargins(0, 0, 0, 0);
+  auto* const button_layout = new QHBoxLayout;
   button_layout->addWidget(m_status, 1);
   button_layout->addWidget(folder_button);
   button_layout->addWidget(m_reload_button);
   button_layout->addWidget(m_play_button);
 
   auto* const layout = new QVBoxLayout{this};
-  m_list = new QWidget;
-  auto* const list_layout = new QVBoxLayout{m_list};
+  auto* const list = new QWidget;
+  auto* const list_layout = new QVBoxLayout{list};
   list_layout->setContentsMargins(0, 0, 0, 0);
   list_layout->addWidget(m_filter);
   list_layout->addWidget(m_table);
-  m_splitter = new QSplitter{Qt::Vertical};
-  m_splitter->setChildrenCollapsible(false);
-  m_splitter->addWidget(m_list);
-  m_splitter->addWidget(m_moments);
-  m_splitter->setStretchFactor(0, 2);
-  m_splitter->setStretchFactor(1, 3);
-  layout->addWidget(m_splitter, 1);
-  layout->addWidget(m_buttons);
+  auto* const splitter = new QSplitter{Qt::Vertical};
+  splitter->setChildrenCollapsible(false);
+  splitter->addWidget(list);
+  splitter->addWidget(m_moments);
+  splitter->setStretchFactor(0, 2);
+  splitter->setStretchFactor(1, 3);
+  layout->addWidget(splitter, 1);
+  layout->addLayout(button_layout);
 
   connect(m_table, &QTableWidget::itemSelectionChanged, this,
           &MinusReplaysWindow::OnSelectionChanged);
@@ -162,24 +152,11 @@ MinusReplaysWindow::MinusReplaysWindow(QWidget* parent) : QDialog(parent)
   connect(folder_button, &QPushButton::clicked, this, &MinusReplaysWindow::OpenFolder);
   connect(&Settings::Instance(), &Settings::EmulationStateChanged, this,
           &MinusReplaysWindow::PrepareGraphics);
-  connect(m_moments, &MinusReplayMoments::WatchMoment, this,
-          [this](const MinusReplay::PlaybackRange& range) {
-            if (!m_moments_path.isEmpty())
-              Play(m_moments_path, range);
-          });
-
-  connect(m_moments, &MinusReplayMoments::CompactChanged, this, &MinusReplaysWindow::SetCompact);
-
-  m_status_timer = new QTimer(this);
-  m_status_timer->setInterval(50);
-  connect(m_status_timer, &QTimer::timeout, this, &MinusReplaysWindow::UpdateStatus);
 }
 
 void MinusReplaysWindow::showEvent(QShowEvent* event)
 {
   QDialog::showEvent(event);
-  m_status_timer->start();
-  m_moments->SetCanLoop(true);
   Reload();
   PrepareGraphics();
 }
@@ -187,10 +164,6 @@ void MinusReplaysWindow::showEvent(QShowEvent* event)
 void MinusReplaysWindow::hideEvent(QHideEvent* event)
 {
   QDialog::hideEvent(event);
-  m_status_timer->stop();
-  // There would be no way to stop it. Being minimized is spontaneous.
-  if (!event->spontaneous())
-    m_moments->SetCanLoop(false);
   if (Core::IsUninitialized(Core::System::GetInstance()))
     g_video_backend->EndPrewarm();
 }
@@ -325,93 +298,7 @@ void MinusReplaysWindow::PlaySelected()
 {
   const QString path = GetSelectedPath();
   if (!path.isEmpty())
-    Play(path, {});
-}
-
-void MinusReplaysWindow::Play(const QString& path, const MinusReplay::PlaybackRange& range)
-{
-  // Make room for the game again if someone opened the lists to choose this.
-  if (m_is_attached)
-    SetCompact(true);
-  emit PlayReplay(path, range);
-}
-
-void MinusReplaysWindow::SetCompact(bool compact)
-{
-  if (m_is_compact == compact)
-    return;
-  m_is_compact = compact;
-  const QRect old_geometry = geometry();
-  const int title_height = old_geometry.top() - frameGeometry().top();
-  m_list->setVisible(!compact);
-  m_buttons->setVisible(!compact);
-  m_moments->SetCompact(compact);
-  // Find out right away how much space the rest needs.
-  m_moments->layout()->activate();
-  QCoreApplication::sendPostedEvents(m_splitter, QEvent::LayoutRequest);
-  layout()->activate();
-
-  // Keep the bottom where it is, because this is usually at the bottom of the screen.
-  const int new_height = compact ? minimumSizeHint().height() : m_full_geometry.height();
-  const int top = std::max(screen()->availableGeometry().top() + title_height,
-                           old_geometry.bottom() + 1 - new_height);
-  setGeometry(old_geometry.x(), top, old_geometry.width(), new_height);
-}
-
-void MinusReplaysWindow::AttachToGame(QWidget* game_window, bool can_move_game)
-{
-  if (!isVisible() || m_is_attached)
-    return;
-  m_is_attached = true;
-  m_full_geometry = geometry();
-  m_moments->SetCanBeCompact(true);
-  SetCompact(true);
-
-  const QRect available = game_window->screen()->availableGeometry();
-  const int height = frameGeometry().height();
-  const auto is_resizable = [](const QWidget* window) {
-    return !window->isFullScreen() && !window->isMaximized();
-  };
-  QRect game = game_window->frameGeometry();
-  if (can_move_game && is_resizable(game_window) &&
-      game.bottom() + 1 + height > available.bottom() + 1)
-  {
-    // Make the game smaller, but keep its shape. Then move it up as far as needed.
-    const int max_height = available.height() - height;
-    const int border = game.height() - game_window->height();
-    if (game.height() > max_height && max_height > 300)
-    {
-      const int new_height = max_height - border;
-      game_window->resize(game_window->width() * new_height / game_window->height(), new_height);
-      game = game_window->frameGeometry();
-    }
-    if (game.height() <= max_height)
-    {
-      game_window->move(game.x(), available.bottom() + 1 - height - game.height());
-      game = game_window->frameGeometry();
-    }
-  }
-  const int x =
-      std::clamp(game.center().x() - frameGeometry().width() / 2, available.left(),
-                 std::max(available.left(), available.right() + 1 - frameGeometry().width()));
-  move(x, std::min(game.bottom() + 1, available.bottom() + 1 - height));
-  raise();
-}
-
-void MinusReplaysWindow::DetachFromGame()
-{
-  if (!std::exchange(m_is_attached, false))
-    return;
-  SetCompact(false);
-  m_moments->SetCanBeCompact(false);
-  setGeometry(m_full_geometry);
-}
-
-void MinusReplaysWindow::UpdateStatus()
-{
-  const MinusReplay::PlaybackStatus status = MinusReplay::GetPlaybackStatus();
-  const bool is_shown = !status.path.empty() && status.path == m_moments_path.toStdString();
-  m_moments->SetStatus(is_shown ? &status : nullptr);
+    emit PlayReplay(path);
 }
 
 void MinusReplaysWindow::OpenFolder()

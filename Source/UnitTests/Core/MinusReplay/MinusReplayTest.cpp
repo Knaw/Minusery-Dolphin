@@ -21,7 +21,6 @@
 #include "Core/MinusReplay/ReplayFile.h"
 #include "Core/MinusReplay/ReplayManager.h"
 #include "Core/MinusReplay/ReplayMoments.h"
-#include "Core/MinusReplay/ReplaySeek.h"
 #include "Core/PowerPC/PowerPC.h"
 #include "Core/System.h"
 #include "UICommon/UICommon.h"
@@ -311,7 +310,6 @@ protected:
     SConfig::Init();
     m_memory.Init();
     Core::DeclareAsCPUThread();
-    SetUpSeeking();
     MinusReplay::Init();
     MinusReplay::SetPlaybackEndedCallback([this] { ++m_ended_count; });
     PowerOn();
@@ -321,9 +319,6 @@ protected:
   {
     MinusReplay::Shutdown();
     MinusReplay::SetPlaybackEndedCallback({});
-    MinusReplay::SetRangeEndedCallback({});
-    MinusReplay::SetLoop(false);
-    MinusReplay::SetSeekFunctions(std::nullopt);
     Core::UndeclareAsCPUThread();
     m_memory.Shutdown();
     SConfig::Shutdown();
@@ -471,52 +466,6 @@ protected:
   Core::System& m_system = Core::System::GetInstance();
   ::Memory::MemoryManager& m_memory = m_system.GetMemory();
   Core::CPUThreadGuard m_guard{m_system};
-  // Copies the game instead of using Dolphin's real save states.
-  struct GameState
-  {
-    std::vector<u8> memory;
-    int position;
-    u32 last_counter;
-    u8 last_character;
-  };
-
-  void SetUpSeeking()
-  {
-    SeekFunctions functions;
-    functions.queue_job = [this](std::function<void(Core::System&)> job) {
-      m_jobs.push_back(std::move(job));
-    };
-    functions.save = [this](Core::System&) {
-      auto state = std::make_shared<GameState>();
-      state->memory.resize(0x01800000);
-      m_memory.CopyFromEmu(state->memory.data(), 0x80000000, state->memory.size());
-      state->position = m_position;
-      state->last_counter = m_last_counter;
-      state->last_character = m_last_character;
-      ++m_save_count;
-      return state;
-    };
-    functions.load = [this](Core::System&, const void* data) {
-      const auto* const state = static_cast<const GameState*>(data);
-      m_memory.CopyToEmu(0x80000000, state->memory.data(), state->memory.size());
-      m_position = state->position;
-      m_last_counter = state->last_counter;
-      m_last_character = state->last_character;
-      ++m_load_count;
-      return true;
-    };
-    MinusReplay::SetSeekFunctions(std::move(functions));
-  }
-
-  void RunJobs()
-  {
-    for (const auto& job : std::exchange(m_jobs, {}))
-      job(m_system);
-  }
-
-  std::vector<std::function<void(Core::System&)>> m_jobs;
-  int m_save_count = 0;
-  int m_load_count = 0;
   int m_ended_count = 0;
   int m_position = 0;
   u32 m_frame = 0;
@@ -677,12 +626,8 @@ TEST_F(MinusReplayHookTest, StartImmediately)
   HookReplaySequence(m_guard);
   StartMatch(0);
   EXPECT_TRUE(IsStartingPlayback());
-  // The third frame is the first one to show, but it also makes a save point.
   for (int i = 0; i < 3; ++i)
     Step(0);
-  EXPECT_TRUE(IsStartingPlayback());
-  RunJobs();
-  Step(0);
   EXPECT_FALSE(IsStartingPlayback());
 
   MinusReplay::Shutdown();
@@ -693,160 +638,6 @@ TEST_F(MinusReplayHookTest, StartImmediately)
   EXPECT_FALSE(IsStartingPlayback());
 }
 
-TEST_F(MinusReplayHookTest, JumpToMoments)
-{
-  const auto start = MakeGameStart();
-  m_memory.CopyToEmu(MATCH, start.match_settings.data(), start.match_settings.size());
-  m_memory.CopyToEmu(RULES, start.rules.data(), start.rules.size());
-
-  // A match in which the player loses two stocks.
-  constexpr u32 FRAME_COUNT = 3000;
-  const auto get_input = [](u32 frame) { return (frame * 2654435761u) & 0xFFFFFFFF; };
-  std::vector<int> positions;
-  StartMatch(0x5555);
-  for (u32 i = 0; i < FRAME_COUNT; ++i)
-  {
-    W32(ENTRIES + 0x2034, i < 1000 ? 3 : i < 2000 ? 2 : 1);
-    Step(get_input(i));
-    positions.push_back(m_position);
-  }
-  HookRecordingStop(m_guard);
-  const std::string path = Common::DoFileSearch(GetReplayDirectory(), FILE_EXTENSION).at(0);
-  const std::vector<Moment> moments = FindMoments(*ReadReplay(path).first);
-  ASSERT_EQ(moments.size(), 2u);
-  const PlaybackRange first{moments[0].first_frame, moments[0].last_frame};
-  const PlaybackRange second{moments[1].first_frame, moments[1].last_frame};
-  ASSERT_GT(first.first_frame, 600u);
-  ASSERT_LT(*first.last_frame, second.first_frame);
-
-  int range_ended_count = 0;
-  MinusReplay::Shutdown();
-  MinusReplay::SetRangeEndedCallback([&] { ++range_ended_count; });
-  EXPECT_FALSE(JumpTo(m_system, path, second));
-  ASSERT_FALSE(QueuePlayback(path, first).has_value());
-  MinusReplay::Init();
-  PowerOn();
-  HookBootSequence(m_guard);
-  m_system.GetPPCState().gpr[3] = SEQUENCE;
-  HookReplaySequence(m_guard);
-  StartMatch(0x9999);
-
-  // Plays one frame, and checks that it's the same as in the match. Like in Dolphin, jobs only run
-  // a few frames after someone asked for them.
-  u32 frame = 0;
-  u32 step_count = 0;
-  const auto step = [&] {
-    Step(0);
-    frame = GetPlaybackStatus().frame.value();
-    ASSERT_EQ(m_position, positions[frame]);
-    if (++step_count % 4 == 0)
-      RunJobs();
-  };
-  // Returns how many frames it took.
-  const auto seek = [&] {
-    EXPECT_TRUE(IsStartingPlayback());
-    EXPECT_TRUE(GetPlaybackStatus().is_seeking);
-    int count = 0;
-    while (IsStartingPlayback() && count < 5000 && !HasFatalFailure())
-    {
-      step();
-      ++count;
-    }
-    EXPECT_FALSE(GetPlaybackStatus().is_seeking);
-    return count;
-  };
-  const auto expect_at = [&](u32 expected) {
-    EXPECT_GE(frame, expected);
-    EXPECT_LE(frame, expected + 10);
-  };
-  const auto play_to = [&](u32 last_frame) {
-    while (frame < last_frame && !HasFatalFailure())
-    {
-      step();
-      EXPECT_FALSE(IsStartingPlayback());
-    }
-  };
-
-  // From the start of the match, with save points there and at the first moment.
-  seek();
-  expect_at(first.first_frame);
-  EXPECT_EQ(m_save_count, 2);
-  play_to(*first.last_frame - 1);
-  EXPECT_EQ(range_ended_count, 0);
-  play_to(*first.last_frame);
-  EXPECT_EQ(range_ended_count, 1);
-  EXPECT_TRUE(GetPlaybackStatus().has_ended);
-
-  // Forward.
-  EXPECT_FALSE(JumpTo(m_system, "something else", second));
-  EXPECT_TRUE(JumpTo(m_system, path, second));
-  EXPECT_FALSE(GetPlaybackStatus().has_ended);
-  seek();
-  expect_at(second.first_frame);
-  EXPECT_EQ(m_save_count, 3);
-  EXPECT_EQ(m_load_count, 0);
-
-  // Back.
-  play_to(second.first_frame + 100);
-  EXPECT_TRUE(JumpTo(m_system, path, first));
-  EXPECT_LE(seek(), 2);
-  expect_at(first.first_frame);
-  EXPECT_EQ(m_load_count, 1);
-
-  // Again and again.
-  SetLoop(true);
-  for (int i = 0; i < 3; ++i)
-  {
-    play_to(*first.last_frame - 1);
-    while (!IsStartingPlayback() && !HasFatalFailure())
-      step();
-    EXPECT_LE(seek(), 2);
-    expect_at(first.first_frame);
-    EXPECT_EQ(m_load_count, 2 + i);
-  }
-  EXPECT_EQ(range_ended_count, 1);
-  SetLoop(false);
-
-  // Forward again, now with a save point.
-  EXPECT_TRUE(JumpTo(m_system, path, second));
-  EXPECT_LE(seek(), 2);
-  expect_at(second.first_frame);
-  EXPECT_EQ(m_load_count, 5);
-
-  // The rest of the match, and back after its last frame.
-  EXPECT_TRUE(JumpTo(m_system, path, {second.first_frame + 200, std::nullopt}));
-  seek();
-  expect_at(second.first_frame + 200);
-  EXPECT_EQ(m_load_count, 5);
-  play_to(FRAME_COUNT - 2);
-  EXPECT_FALSE(GetPlaybackStatus().is_match_over);
-  EXPECT_EQ(range_ended_count, 1);
-  play_to(FRAME_COUNT - 1);
-  EXPECT_TRUE(GetPlaybackStatus().is_match_over);
-  EXPECT_EQ(range_ended_count, 2);
-  HookRecordingStop(m_guard);
-  for (int i = 0; i < 10; ++i)
-    Step(0);
-  EXPECT_EQ(range_ended_count, 2);
-  EXPECT_EQ(m_ended_count, 0);
-  EXPECT_TRUE(JumpTo(m_system, path, {}));
-  EXPECT_FALSE(GetPlaybackStatus().is_match_over);
-  seek();
-  expect_at(0);
-  play_to(FRAME_COUNT - 1);
-  HookRecordingStop(m_guard);
-  EXPECT_EQ(range_ended_count, 3);
-  // The game goes on if nobody pauses it.
-  HookMatchExit(m_guard);
-  EXPECT_EQ(m_ended_count, 1);
-  EXPECT_EQ(m_save_count, 3);
-
-  MinusReplay::Shutdown();
-  EXPECT_TRUE(GetPlaybackStatus().path.empty());
-  EXPECT_FALSE(JumpTo(m_system, path, first));
-}
-
-// The first version saved the match settings before the game had numbered the players.
 TEST_F(MinusReplayHookTest, FirstVersion)
 {
   for (const u8 minor_version : {0, 1})
@@ -1230,37 +1021,4 @@ TEST(MinusReplayMomentsTest, CloseCall)
   EXPECT_EQ(moments[0].player, 0);
   EXPECT_EQ(moments[0].side, Side::Left);
   EXPECT_EQ(moments[0].frame, 1050u);
-}
-
-TEST(MinusReplaySeekTest, ChooseSavePoints)
-{
-  EXPECT_EQ(ChooseSavePoints(std::vector<u32>{}), (std::vector<u32>{0}));
-  // In order, and not right after each other.
-  EXPECT_EQ(ChooseSavePoints(std::vector<u32>{1000, 50, 400, 450, 1000}),
-            (std::vector<u32>{0, 400, 1000}));
-
-  std::vector<u32> frames;
-  for (u32 i = 1; i <= 100; ++i)
-    frames.push_back(i * 200);
-  const std::vector<u32> save_points = ChooseSavePoints(frames);
-  EXPECT_LE(save_points.size(), MAX_SAVE_POINTS);
-  EXPECT_GT(save_points.size(), MAX_SAVE_POINTS / 2);
-  EXPECT_EQ(save_points.front(), 0u);
-}
-
-TEST(MinusReplaySeekTest, FindSavePoint)
-{
-  const std::vector<u32> save_points{4, 605, 1203};
-  // Back, also to the frame that a save point was meant for.
-  EXPECT_EQ(FindSavePoint(save_points, 2000, 1200), 2u);
-  EXPECT_EQ(FindSavePoint(save_points, 2000, 1100), 1u);
-  EXPECT_EQ(FindSavePoint(save_points, 2000, 0), 0u);
-  EXPECT_EQ(FindSavePoint(save_points, 610, 600), 1u);
-  // Forward, past a save point or not.
-  EXPECT_EQ(FindSavePoint(save_points, 100, 1300), 2u);
-  EXPECT_EQ(FindSavePoint(save_points, 700, 1100), std::nullopt);
-  EXPECT_EQ(FindSavePoint(save_points, 1500, 3000), std::nullopt);
-  EXPECT_EQ(FindSavePoint(save_points, std::nullopt, 3000), 2u);
-  EXPECT_EQ(FindSavePoint({}, 100, 3000), std::nullopt);
-  EXPECT_EQ(FindSavePoint({}, 100, 50), std::nullopt);
 }

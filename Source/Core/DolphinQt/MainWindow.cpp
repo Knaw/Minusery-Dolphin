@@ -15,7 +15,6 @@
 #include <QMimeData>
 #include <QStackedWidget>
 #include <QStyleHints>
-#include <QTimer>
 #include <QVBoxLayout>
 #include <QWindow>
 #include <QMessageBox>
@@ -309,8 +308,6 @@ MainWindow::MainWindow(Core::System& system, std::unique_ptr<BootParameters> boo
 
   MinusReplay::SetPlaybackEndedCallback(
       [this] { QueueOnObject(this, [this] { OnMinusReplayEnded(); }); });
-  MinusReplay::SetRangeEndedCallback(
-      [this] { QueueOnObject(this, [this] { OnMinusReplayRangeEnded(); }); });
 
 #if defined(__unix__) || defined(__unix) || defined(__APPLE__)
   auto* daemon = new SignalDaemon(this);
@@ -385,7 +382,6 @@ MainWindow::~MainWindow()
 
   delete m_render_widget;
   delete m_netplay_dialog;
-  delete m_minus_replays_window;
 
   for (int i = 0; i < 4; i++)
   {
@@ -998,8 +994,6 @@ void MainWindow::OnStopComplete()
   {
     StartGame(std::move(m_pending_boot));
     m_pending_boot.reset();
-    if (std::exchange(m_is_pending_boot_replay, false) && !Core::IsUninitialized(m_system))
-      ArrangeMinusReplayWindows();
   }
 }
 
@@ -1325,7 +1319,6 @@ void MainWindow::StartGame(std::unique_ptr<BootParameters>&& parameters)
 
     // As long as the shutdown isn't complete, we can't boot, so let's boot later
     m_pending_boot = std::move(parameters);
-    m_is_pending_boot_replay = false;
     return;
   }
 
@@ -1414,11 +1407,6 @@ void MainWindow::ShowRenderWidget()
 
 void MainWindow::HideRenderWidget(bool reinit, bool is_exit)
 {
-  if (m_minus_replays_window)
-    m_minus_replays_window->DetachFromGame();
-  if (m_original_render_widget_geometry)
-    m_render_widget_geometry = *std::exchange(m_original_render_widget_geometry, std::nullopt);
-
   if (m_rendering_to_main)
   {
     // Remove the widget from the stack and reparent it to nullptr, so that it can draw
@@ -2331,9 +2319,7 @@ void MainWindow::ShowMinusReplays()
 {
   if (!m_minus_replays_window)
   {
-    // Not a child, because then it would always be on top of this window and bring it to the front.
-    // The game can have its own window, or be in this one.
-    m_minus_replays_window = new MinusReplaysWindow;
+    m_minus_replays_window = new MinusReplaysWindow(this);
     connect(m_minus_replays_window, &MinusReplaysWindow::PlayReplay, this,
             &MainWindow::PlayMinusReplay);
   }
@@ -2350,55 +2336,13 @@ void MainWindow::OnMinusReplayEnded()
     ForceStop();
 }
 
-bool MainWindow::IsMinusReplaysWindowVisible() const
-{
-  return m_minus_replays_window && m_minus_replays_window->isVisible();
-}
-
-void MainWindow::ArrangeMinusReplayWindows()
-{
-  if (!IsMinusReplaysWindowVisible() || m_render_widget->isFullScreen())
-    return;
-
-  m_original_render_widget_geometry = m_render_widget_geometry;
-  // The game's window was only just opened. On some systems, its place isn't known yet.
-  QTimer::singleShot(100, m_render_widget, [this] {
-    if (!Core::IsUninitialized(m_system) && !m_render_widget->isFullScreen())
-      m_minus_replays_window->AttachToGame(m_render_widget->window(), !m_rendering_to_main);
-  });
-  connect(m_render_widget, &RenderWidget::FocusChanged, m_minus_replays_window, [this](bool focus) {
-    if (focus)
-      m_minus_replays_window->raise();
-  });
-}
-
-void MainWindow::OnMinusReplayRangeEnded()
-{
-  // Without that window, nothing would say why the game is paused. Just play the rest.
-  if (!IsMinusReplaysWindowVisible())
-    return;
-  // Someone may have picked another moment since. Pausing instead of stopping keeps the save points
-  // for the next moment, and it's also possible to unpause and watch the rest of the match.
-  if (MinusReplay::GetPlaybackStatus().has_ended && Core::IsRunning(m_system))
-    Core::SetState(m_system, Core::State::Paused);
-}
-
-void MainWindow::PlayMinusReplay(const QString& path, const MinusReplay::PlaybackRange& range)
+void MainWindow::PlayMinusReplay(const QString& path)
 {
   if (NetPlay::IsNetPlayRunning())
   {
     ModalMessageBox::critical(this, tr("Error"),
                               tr("Replays can't be played while a NetPlay session is active."));
     return;
-  }
-
-  // Going to another part of the same replay is much faster than starting the game again.
-  if (m_pending_boot == nullptr && MinusReplay::GetPlaybackStatus().path == path.toStdString())
-  {
-    if (Core::GetState(m_system) == Core::State::Paused)
-      Core::SetState(m_system, Core::State::Running);
-    if (MinusReplay::JumpTo(m_system, path.toStdString(), range))
-      return;
   }
 
   const std::string launcher = MinusReplay::FindLauncher();
@@ -2416,7 +2360,7 @@ void MainWindow::PlayMinusReplay(const QString& path, const MinusReplay::Playbac
   if (!boot_parameters)
     return;
 
-  if (const auto error = MinusReplay::QueuePlayback(path.toStdString(), range))
+  if (const auto error = MinusReplay::QueuePlayback(path.toStdString()))
   {
     ModalMessageBox::critical(this, tr("Error"), GetReplayErrorText(*error));
     return;
@@ -2426,14 +2370,9 @@ void MainWindow::PlayMinusReplay(const QString& path, const MinusReplay::Playbac
   {
     // The user can choose to keep playing.
     if (RequestStop())
-    {
       m_pending_boot = std::move(boot_parameters);
-      m_is_pending_boot_replay = true;
-    }
     else
-    {
       MinusReplay::CancelQueuedPlayback();
-    }
     return;
   }
 
@@ -2441,8 +2380,6 @@ void MainWindow::PlayMinusReplay(const QString& path, const MinusReplay::Playbac
   // If the launcher couldn't be started, don't play the replay in the next game instead.
   if (Core::IsUninitialized(m_system))
     MinusReplay::CancelQueuedPlayback();
-  else
-    ArrangeMinusReplayWindows();
 }
 
 void MainWindow::ShowCheatsManager()

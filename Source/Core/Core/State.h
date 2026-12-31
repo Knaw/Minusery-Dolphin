@@ -7,7 +7,6 @@
 
 #include <cstddef>
 #include <functional>
-#include <memory>
 #include <string>
 #include <type_traits>
 
@@ -98,14 +97,6 @@ void Load(Core::System& system, u32 slot);
 
 void SaveAs(Core::System& system, std::string filename);
 void LoadAs(Core::System& system, std::string filename);
-
-// A state that's only kept in memory, to go back to it in the same emulation session.
-class MemoryState;
-// These may only be called from the CPU thread, between two blocks of code (see RunOnCPUThread).
-// They don't show messages.
-// Null on failure.
-std::shared_ptr<const MemoryState> SaveToMemory(Core::System& system);
-bool LoadFromMemory(Core::System& system, const MemoryState& state);
 
 void LoadLastSaved(Core::System& system, int i = 1);
 void SaveFirstSaved(Core::System& system);
