@@ -600,7 +600,9 @@ MinusReplayMoments::MinusReplayMoments(QWidget* parent) : QWidget(parent)
   m_order->addItem(tr("Best first"));
   m_order->addItem(tr("In order"));
 
-  auto* const filter_layout = new QHBoxLayout;
+  m_filters = new QWidget;
+  auto* const filter_layout = new QHBoxLayout{m_filters};
+  filter_layout->setContentsMargins(0, 0, 0, 0);
   filter_layout->addWidget(m_title, 1);
   filter_layout->addWidget(m_player_filter);
   filter_layout->addWidget(m_kind_filter);
@@ -631,6 +633,10 @@ MinusReplayMoments::MinusReplayMoments(QWidget* parent) : QWidget(parent)
   m_loop = new QCheckBox(tr("Loop"));
   m_loop->setToolTip(tr("Play the moment again and again"));
   m_status = new QLabel;
+  // Long texts get cut off instead of making the window wider.
+  m_status->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+  m_compact_button = new NonDefaultQPushButton(tr("Hide Lists"));
+  m_compact_button->hide();
 
   auto* const button_layout = new QHBoxLayout;
   button_layout->addWidget(m_watch_button);
@@ -638,10 +644,11 @@ MinusReplayMoments::MinusReplayMoments(QWidget* parent) : QWidget(parent)
   button_layout->addWidget(m_next_button);
   button_layout->addWidget(m_loop);
   button_layout->addWidget(m_status, 1);
+  button_layout->addWidget(m_compact_button);
 
   auto* const layout = new QVBoxLayout{this};
   layout->setContentsMargins(0, 0, 0, 0);
-  layout->addLayout(filter_layout);
+  layout->addWidget(m_filters);
   layout->addWidget(m_timeline);
   layout->addWidget(m_table, 1);
   layout->addLayout(button_layout);
@@ -661,7 +668,14 @@ MinusReplayMoments::MinusReplayMoments(QWidget* parent) : QWidget(parent)
   connect(m_watch_button, &QPushButton::clicked, this, &MinusReplayMoments::Watch);
   connect(m_previous_button, &QPushButton::clicked, this, [this] { Step(-1); });
   connect(m_next_button, &QPushButton::clicked, this, [this] { Step(1); });
-  connect(m_loop, &QCheckBox::toggled, this, &MinusReplay::SetLoop);
+  connect(m_loop, &QCheckBox::toggled, this, [this](bool loop) {
+    MinusReplay::SetLoop(loop);
+    // It was too late to start over by itself.
+    if (loop && m_has_ended)
+      Watch();
+  });
+  connect(m_compact_button, &QPushButton::clicked, this,
+          [this] { emit CompactChanged(!m_is_compact); });
 
   SetReplay({});
 }
@@ -783,6 +797,19 @@ void MinusReplayMoments::UpdateButtons()
   m_next_button->setEnabled(has_selection && row + 1 < m_table->rowCount());
 }
 
+void MinusReplayMoments::SetCompact(bool compact)
+{
+  m_is_compact = compact;
+  m_filters->setVisible(!compact);
+  m_table->setVisible(!compact);
+  m_compact_button->setText(compact ? tr("Show Lists") : tr("Hide Lists"));
+}
+
+void MinusReplayMoments::SetCanBeCompact(bool can_be_compact)
+{
+  m_compact_button->setVisible(can_be_compact);
+}
+
 void MinusReplayMoments::Watch()
 {
   const QList<QTableWidgetItem*> items = m_table->selectedItems();
@@ -807,6 +834,7 @@ void MinusReplayMoments::Step(int step)
 void MinusReplayMoments::SetStatus(const MinusReplay::PlaybackStatus* status)
 {
   m_timeline->SetPlayhead(status ? status->frame : std::nullopt);
+  m_has_ended = status && status->has_ended;
   QString text;
   if (status && status->is_seeking && status->frame)
   {
@@ -820,6 +848,16 @@ void MinusReplayMoments::SetStatus(const MinusReplay::PlaybackStatus* status)
   else if (status && status->has_ended && !m_loop->isChecked())
   {
     text = tr("Paused at the end of the moment");
+  }
+  else if (const QList<QTableWidgetItem*> items = m_table->selectedItems();
+           m_is_compact && !items.empty())
+  {
+    // The list isn't there to say what this is.
+    const int row = items.front()->row();
+    text =
+        QStringLiteral("%1. %2  %3")
+            .arg(m_table->item(row, COLUMN_RANK)->text(), m_table->item(row, COLUMN_TIME)->text(),
+                 m_table->item(row, COLUMN_TEXT)->text());
   }
   if (m_status->text() != text)
     m_status->setText(text);

@@ -97,9 +97,14 @@ public:
   void SetReplay(const QString& path);
   // What the game is doing. Null if it isn't playing this replay.
   void SetStatus(const MinusReplay::PlaybackStatus* status);
+  // Shows only the timeline and the buttons, or everything.
+  void SetCompact(bool compact);
+  // Whether there's a button to switch between the two.
+  void SetCanBeCompact(bool can_be_compact);
 
 signals:
   void WatchMoment(const MinusReplay::PlaybackRange& range);
+  void CompactChanged(bool compact);
 
 private:
   void UpdateList();
@@ -124,6 +129,10 @@ private:
   QPushButton* m_next_button;
   QCheckBox* m_loop;
   QLabel* m_status;
+  QPushButton* m_compact_button;
+  QWidget* m_filters;
+  bool m_is_compact = false;
+  bool m_has_ended = false;
 };
 
 // For instance "P1 Mario", or "P1 Tom" if the player has a tag.

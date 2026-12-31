@@ -202,6 +202,7 @@ private:
   void PlayMinusReplay(const QString& path, const MinusReplay::PlaybackRange& range);
   void OnMinusReplayEnded();
   void OnMinusReplayRangeEnded();
+  void ArrangeMinusReplayWindows();
   void ShowRiivolutionBootWidget(const UICommon::GameFile& game);
 
 #ifdef USE_RETRO_ACHIEVEMENTS
@@ -313,4 +314,7 @@ private:
   CheatsManager* m_cheats_manager{};
   MinusReplaysWindow* m_minus_replays_window{};
   QByteArray m_render_widget_geometry;
+  bool m_is_pending_boot_replay = false;
+  // From before a replay, whose controls may need some of the space.
+  std::optional<QByteArray> m_original_render_widget_geometry;
 };
