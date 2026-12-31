@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <iterator>
+#include <set>
 
 #include "Common/Align.h"
 #include "Common/FatFsUtil.h"
@@ -317,6 +318,26 @@ std::vector<RandomToggle> GetRandomToggles(const CodeFile& code_file, std::strin
   return result;
 }
 
+std::optional<UnlockMode> GetUnlockMode(const CodeFile& code_file)
+{
+  for (const UnlockMode mode : {UnlockMode::Everything, UnlockMode::FollowSave})
+  {
+    CodeFile expected = code_file;
+    SetUnlockMode(&expected, mode);
+    if (expected.GetText() == code_file.GetText())
+      return mode;
+  }
+  return std::nullopt;
+}
+
+void SetUnlockMode(CodeFile* code_file, UnlockMode mode)
+{
+  const std::string_view prefix =
+      mode == UnlockMode::Everything ? UNLOCK_EVERYTHING_PREFIX : FOLLOW_SAVE_PREFIX;
+  for (size_t i = 0; i < code_file->GetCodes().size(); ++i)
+    code_file->SetEnabled(i, code_file->GetCodes()[i].name.starts_with(prefix));
+}
+
 CompileResult Compile(std::string_view gct, const CodeFile& code_file)
 {
   const auto current_codes = SplitGCT(gct);
@@ -325,6 +346,7 @@ CompileResult Compile(std::string_view gct, const CodeFile& code_file)
 
   const std::vector<Code>& codes = code_file.GetCodes();
   std::string output{GCT_HEADER};
+  std::set<std::string_view> replaced_codes;
   // Our codes go back to where the first of them was, or to the end if there weren't any.
   std::optional<size_t> insert_position;
 
@@ -336,6 +358,7 @@ CompileResult Compile(std::string_view gct, const CodeFile& code_file)
     {
       if (!insert_position)
         insert_position = output.size();
+      replaced_codes.insert(current);
     }
     else
     {
@@ -344,11 +367,18 @@ CompileResult Compile(std::string_view gct, const CodeFile& code_file)
   }
 
   std::string enabled_codes;
+  std::set<std::string_view> new_codes;
   for (const Code& code : codes)
   {
-    if (code.enabled)
-      enabled_codes += AsStringView(code.bytes);
+    if (!code.enabled)
+      continue;
+    enabled_codes += AsStringView(code.bytes);
+    new_codes.insert(AsStringView(code.bytes));
   }
+  // Brawl Minus has some codes twice, and in another order.
+  if (new_codes == replaced_codes)
+    return {std::string(gct), std::nullopt};
+
   output.insert(insert_position.value_or(output.size()), enabled_codes);
   return FinishGCT(std::move(output));
 }

@@ -7,6 +7,7 @@
 #include <numeric>
 #include <utility>
 
+#include <QButtonGroup>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDir>
@@ -17,6 +18,7 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPushButton>
+#include <QRadioButton>
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QVBoxLayout>
@@ -235,6 +237,112 @@ void RandomPoolSection::Update()
     m_status->setText(m_strings.all_unchecked);
   else
     m_status->setText(m_strings.count.arg(allowed).arg(total));
+}
+
+UnlocksSection::UnlocksSection(std::string file_name, QWidget* parent)
+    : QWidget(parent), m_file_name(std::move(file_name))
+{
+  auto* const layout = new QVBoxLayout{this};
+  layout->addWidget(CreateWrappedLabel(tr(
+      "Which characters, stages and modes can be used. Brawl Minus unlocks everything, no matter "
+      "what is in the save file.")));
+
+  m_modes = new QButtonGroup{this};
+  const auto add_mode = [&](const QString& name, const QString& description) {
+    auto* const button = new QRadioButton{name};
+    m_modes->addButton(button);
+    auto* const label = CreateWrappedLabel(description);
+    label->setIndent(24);
+    layout->addWidget(button);
+    layout->addWidget(label);
+    return button;
+  };
+  m_everything = add_mode(tr("Unlock everything (Brawl Minus default)"),
+                          tr("Everything can be used, even with a new save file. This also unlocks "
+                             "the Target Smash levels in the save file itself."));
+  m_follow_save = add_mode(
+      tr("Follow the save file"),
+      tr("Only what has been unlocked in the save file can be used, as in the original game:"
+         "<ul>"
+         "<li>Locked characters are not on the roster, and Random doesn't pick them. Roy is "
+         "unlocked together with Marth, and Mewtwo together with Lucario.</li>"
+         "<li>Locked stages look like struck stages and can't be picked, by hand or by Random.</li>"
+         "<li>All-Star Mode, Boss Battles, More Rules, the Random Stage Switch and the Target "
+         "Smash "
+         "levels have to be unlocked too.</li>"
+         "<li>New characters can challenge you after a match. Brawl Minus normally turns this "
+         "off.</li>"
+         "</ul>"
+         "Characters and stages that Brawl Minus added are always available, and so is all "
+         "music."));
+
+  m_status = CreateWrappedLabel();
+  layout->addWidget(m_status);
+  layout->addStretch(1);
+
+  connect(m_everything, &QRadioButton::clicked, this,
+          [this] { SetMode(MinusHax::UnlockMode::Everything); });
+  connect(m_follow_save, &QRadioButton::clicked, this,
+          [this] { SetMode(MinusHax::UnlockMode::FollowSave); });
+}
+
+void UnlocksSection::Reload()
+{
+  m_code_file.reset();
+  m_path = MinusHax::GetSourcePath(m_file_name);
+  m_problem.clear();
+
+  std::string text;
+  if (File::ReadFileToString(m_path, text))
+  {
+    m_code_file = MinusHax::CodeFile::Parse(std::move(text));
+    if (!m_code_file)
+      m_problem = tr("%1 is damaged.").arg(NativePath(m_path));
+    else if (!MinusHax::GetUnlockMode(*m_code_file))
+      m_problem = tr("%1 has a mix of both unlock settings. Pick one on the Unlocks page.")
+                      .arg(NativePath(m_path));
+  }
+  Update();
+}
+
+void UnlocksSection::SetMode(MinusHax::UnlockMode mode)
+{
+  if (!m_code_file)
+    return;
+
+  MinusHax::CodeFile edited = *m_code_file;
+  MinusHax::SetUnlockMode(&edited, mode);
+  if (MinusHax::SaveTextFile(m_path, edited.GetText()))
+  {
+    m_code_file = std::move(edited);
+    m_problem.clear();
+  }
+  else
+  {
+    ShowSaveError(this, m_path);
+  }
+
+  Update();
+  emit Changed();
+}
+
+void UnlocksSection::Update()
+{
+  const auto mode = m_code_file ? MinusHax::GetUnlockMode(*m_code_file) : std::nullopt;
+  // Otherwise, one of them always has to be checked.
+  m_modes->setExclusive(false);
+  m_everything->setChecked(mode == MinusHax::UnlockMode::Everything);
+  m_follow_save->setChecked(mode == MinusHax::UnlockMode::FollowSave);
+  m_modes->setExclusive(true);
+  m_everything->setEnabled(m_code_file.has_value());
+  m_follow_save->setEnabled(m_code_file.has_value());
+
+  if (!m_problem.isEmpty())
+    m_status->setText(m_problem);
+  else if (!m_code_file)
+    m_status->setText(tr("This page needs %1, which was not found.").arg(NativePath(m_path)));
+  else
+    m_status->clear();
 }
 
 MatchSettingsSection::MatchSettingsSection(QObject* parent) : QObject(parent)

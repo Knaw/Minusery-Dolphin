@@ -15,6 +15,7 @@ class QLabel;
 class QPushButton;
 class QVBoxLayout;
 class RandomPoolSection;
+class UnlocksSection;
 
 // Settings for Brawl Minus itself, as opposed to Dolphin. Each section edits the settings of some
 // Gecko codes, and the button at the bottom puts the result into the game.
@@ -49,6 +50,7 @@ private:
   RandomPoolSection* m_characters;
   RandomPoolSection* m_stages;
   MatchSettingsSection* m_match_settings;
+  UnlocksSection* m_unlocks;
 
   QLabel* m_compile_status;
   QPushButton* m_compile_button;

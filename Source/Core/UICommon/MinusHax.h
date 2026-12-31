@@ -66,6 +66,21 @@ constexpr std::string_view RANDOM_CHARACTER_PREFIX = "Random: Disable ";
 constexpr std::string_view RANDOM_STAGE_PREFIX = "Stage: Disable ";
 std::vector<RandomToggle> GetRandomToggles(const CodeFile& code_file, std::string_view prefix);
 
+// Which characters, stages and modes can be used
+enum class UnlockMode
+{
+  // Everything, no matter what's in the save file. This is what Brawl Minus does on its own.
+  Everything,
+  // What has been unlocked in the save file
+  FollowSave,
+};
+// SaveUnlocks.asm has a group of codes for each mode. Their names start with these.
+constexpr std::string_view UNLOCK_EVERYTHING_PREFIX = "Unlock Everything: ";
+constexpr std::string_view FOLLOW_SAVE_PREFIX = "Follow Save: ";
+// Returns nothing if the enabled codes aren't exactly those of one mode.
+std::optional<UnlockMode> GetUnlockMode(const CodeFile& code_file);
+void SetUnlockMode(CodeFile* code_file, UnlockMode mode);
+
 enum class CompileError
 {
   // Not a GCT, or it has code types we don't know the length of.
@@ -81,7 +96,8 @@ struct CompileResult
 };
 
 // Returns gct with the codes of code_file replaced by the ones that are currently enabled. Other
-// codes for the same addresses are taken to be older versions of ours, and are replaced too.
+// codes for the same addresses are taken to be older versions of ours, and are replaced too. If the
+// enabled codes are the only ones for these addresses already, the GCT stays as it is.
 CompileResult Compile(std::string_view gct, const CodeFile& code_file);
 CompileResult Compile(std::string_view gct, std::span<const CodeFile> code_files);
 

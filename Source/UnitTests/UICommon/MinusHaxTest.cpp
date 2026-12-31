@@ -466,6 +466,52 @@ TEST(MinusHax, InstallsSourceFiles)
   File::DeleteDirRecursively(user_dir);
 }
 
+TEST(MinusHax, SwitchesUnlocks)
+{
+  using MinusHax::UnlockMode;
+  std::string text;
+  ASSERT_TRUE(File::ReadFileToString(GetRealBundledFolder() + "SaveUnlocks.asm.txt", text));
+  auto code_file = MinusHax::CodeFile::Parse(text).value();
+  EXPECT_EQ(MinusHax::GetUnlockMode(code_file), UnlockMode::Everything);
+
+  // Like the GCT that Brawl Minus comes with: some codes are there twice, with others in between.
+  const std::string original =
+      GCT({0x04000000, 1,          0x0404E818, 0x38600001, 0x0404E83C, 0x38600001, 0x046AB860,
+           0x38000FFF, 0x046AB8DC, 0x38000FFF, 0x0404E7D0, 0x38600001, 0x0404E818, 0x38600001,
+           0x0404E83C, 0x38600001, 0x0404E7F4, 0x38600001, 0x046AB860, 0x38000FFF, 0x046AB8DC,
+           0x38000FFF, 0x066838E8, 8,          0x60000000, 0x38000005, 0xC26838C0, 3,
+           0x3D805555, 0x618C5555, 0x7D83012E, 0x7C03002E, 0x60000000, 0,          0x046F5D58,
+           0x930F0008, 0x0604F4A0, 8,          0x38600001, 0x4E800020, 0x0604F654, 8,
+           0x38600001, 0x4E800020, 0x04000004, 2});
+  EXPECT_EQ(MinusHax::Compile(original, code_file).gct, original);
+
+  MinusHax::SetUnlockMode(&code_file, UnlockMode::FollowSave);
+  EXPECT_EQ(MinusHax::GetUnlockMode(code_file), UnlockMode::FollowSave);
+  const std::string follow_save = MinusHax::Compile(original, code_file).gct;
+  const std::string start = GCT({0x04000000, 1, 0xC2683150});
+  EXPECT_TRUE(follow_save.starts_with(start.substr(0, 20)));
+  const std::vector<u32> removed_codes{0x0604F4A0, 0x0604F654, 0x0404E7D0, 0x0404E7F4,
+                                       0x0404E818, 0x0404E83C, 0x046AB860, 0x046AB8DC,
+                                       0x066838E8, 0xC26838C0, 0x046F5D58};
+  for (const u32 removed : removed_codes)
+  {
+    EXPECT_EQ(follow_save.find(GCT({removed}).substr(8, 4)), std::string::npos) << removed;
+  }
+  EXPECT_EQ(MinusHax::Compile(follow_save, code_file).gct, follow_save);
+
+  // Going back gives the same codes, but each of them only once.
+  MinusHax::SetUnlockMode(&code_file, UnlockMode::Everything);
+  EXPECT_EQ(code_file.GetText(), text);
+  const std::string everything = MinusHax::Compile(follow_save, code_file).gct;
+  EXPECT_EQ(everything.size(), original.size() - 4 * 8);
+  EXPECT_EQ(everything.find(GCT({0xC2683150}).substr(8, 4)), std::string::npos);
+  EXPECT_EQ(MinusHax::Compile(everything, code_file).gct, everything);
+
+  // Edited by hand
+  code_file.SetEnabled(0, false);
+  EXPECT_FALSE(MinusHax::GetUnlockMode(code_file));
+}
+
 // Brawl Minus comes with an SD card image, but not with the folder it was made from.
 TEST(MinusHax, WorksWithOnlyTheSDImage)
 {

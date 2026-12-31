@@ -37,6 +37,7 @@ namespace
 constexpr char RANDOM_SELECT_FILE[] = "RandomSelect.asm";
 constexpr char STAGE_SELECT_FILE[] = "StageSelect.asm";
 constexpr char MATCH_SETTINGS_FILE[] = "MatchSettings.asm";
+constexpr char SAVE_UNLOCKS_FILE[] = "SaveUnlocks.asm";
 
 QString NativePath(const std::string& path)
 {
@@ -79,6 +80,7 @@ void MinusHaxPane::CreateSections(QVBoxLayout* main_layout)
        tr("%1 of %2 stages in the random pool"),
        tr("With every stage unchecked, Random picks from all of them.")});
   m_match_settings = new MatchSettingsSection(this);
+  m_unlocks = new UnlocksSection(SAVE_UNLOCKS_FILE);
 
   // New sections go here.
   auto* const tabs = new QTabWidget;
@@ -86,12 +88,14 @@ void MinusHaxPane::CreateSections(QVBoxLayout* main_layout)
   tabs->addTab(GetWrappedWidget(m_stages), tr("Random Stages"));
   tabs->addTab(GetWrappedWidget(m_match_settings->GetRulesPage()), tr("Rules"));
   tabs->addTab(GetWrappedWidget(m_match_settings->GetItemsPage()), tr("Items"));
+  tabs->addTab(GetWrappedWidget(m_unlocks), tr("Unlocks"));
   main_layout->addWidget(tabs, 1);
 
   connect(m_characters, &RandomPoolSection::Changed, this, &MinusHaxPane::UpdateCompileSection);
   connect(m_stages, &RandomPoolSection::Changed, this, &MinusHaxPane::UpdateCompileSection);
   connect(m_match_settings, &MatchSettingsSection::Changed, this,
           &MinusHaxPane::UpdateCompileSection);
+  connect(m_unlocks, &UnlocksSection::Changed, this, &MinusHaxPane::UpdateCompileSection);
 }
 
 void MinusHaxPane::CreateReplaySection(QVBoxLayout* main_layout)
@@ -136,13 +140,14 @@ void MinusHaxPane::Reload()
   m_characters->Reload();
   m_stages->Reload();
   m_match_settings->Reload();
+  m_unlocks->Reload();
   UpdateCompileSection();
 }
 
 QString MinusHaxPane::GetProblem() const
 {
-  for (const QString& problem :
-       {m_characters->GetProblem(), m_stages->GetProblem(), m_match_settings->GetProblem()})
+  for (const QString& problem : {m_characters->GetProblem(), m_stages->GetProblem(),
+                                 m_match_settings->GetProblem(), m_unlocks->GetProblem()})
   {
     if (!problem.isEmpty())
       return problem;
@@ -159,6 +164,8 @@ std::vector<MinusHax::CodeFile> MinusHaxPane::GetCodeFiles() const
     code_files.push_back(*m_stages->GetCodeFile());
   if (m_match_settings->GetSettings())
     code_files.push_back(MinusHax::MakeMatchCodes(*m_match_settings->GetSettings()));
+  if (m_unlocks->GetCodeFile())
+    code_files.push_back(*m_unlocks->GetCodeFile());
   return code_files;
 }
 
@@ -174,6 +181,8 @@ std::vector<MinusHax::SourceFile> MinusHaxPane::GetSourceFiles() const
     source_files.push_back({MATCH_SETTINGS_FILE,
                             MinusHax::MakeMatchCodes(*m_match_settings->GetSettings()).GetText()});
   }
+  if (m_unlocks->GetCodeFile())
+    source_files.push_back({SAVE_UNLOCKS_FILE, m_unlocks->GetCodeFile()->GetText()});
   return source_files;
 }
 

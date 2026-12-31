@@ -1,0 +1,149 @@
+##################################################################################
+# Unlocks for Brawl Minus 5.1.5: unlock everything, or follow the save file
+#
+# Change this in Dolphin, under Config > Minus Hax > Unlocks, then use Compile and
+# Package GCT. By hand: exactly one of the two sections has to be on, so put a ! in
+# front of every code in one, and take it away from every code in the other.
+#
+# "Unlock everything" has the codes that Brawl Minus comes with. Characters are always
+# all on the roster and stages are always all there without any code, so "Follow the
+# save file" has codes that take away what isn't unlocked yet.
+#
+# Uses memory 8057FD28-8057FD33 for the stages that are locked. The random stage code
+# in StageSelect.asm reads it.
+##################################################################################
+
+##### Unlock everything #####
+
+Unlock Everything: Characters can be used in every mode
+* 0604F4A0 00000008
+* 38600001 4E800020
+
+Unlock Everything: All characters count as unlocked
+* 0604F654 00000008
+* 38600001 4E800020
+
+Unlock Everything: All-Star Mode
+* 0404E7D0 38600001
+
+Unlock Everything: Boss Battles
+* 0404E7F4 38600001
+
+Unlock Everything: More Rules
+* 0404E818 38600001
+
+Unlock Everything: Random Stage Switch
+* 0404E83C 38600001
+
+Unlock Everything: Stages in the Random Stage Switch (Melee)
+* 046AB860 38000FFF
+
+Unlock Everything: Stages in the Random Stage Switch (Brawl)
+* 046AB8DC 38000FFF
+
+Unlock Everything: Target Smash levels
+* 066838E8 00000008
+* 60000000 38000005
+
+Unlock Everything: Target Smash levels in the save file
+* C26838C0 00000003
+* 3D805555 618C5555
+* 7D83012E 7C03002E
+* 60000000 00000000
+
+Unlock Everything: No challengers after a match
+* 046F5D58 930F0008
+
+##### Follow the save file #####
+
+# Also keeps the normal icon size, because the files only have the smallest one.
+!Follow Save: Characters on the roster and in Random
+* C2683150 00000018
+* 80210000 9421FFD0
+* BF010010 3C60806A
+* 60630AF8 38800000
+* 38A00008 7CA903A6
+* 94830004 4200FFFC
+* 3B1E0438 3B3E043C
+* 3BE00002 A3580000
+* 281A0068 40810008
+* 3B400068 3B600000
+* 3B800000 7C1BD000
+* 40800044 7FB9D8AE
+* 3B7B0001 7FA3EB78
+* 3D80800A 618CF31C
+* 7D8903A6 4E800421
+* 3D80800A 618CF350
+* 7D8903A6 4E800421
+* 2C030000 4182FFC8
+* 7FB9E1AE 3B9C0001
+* 4BFFFFBC 2C1C0000
+* 41820008 B3980000
+* 3B180002 3B390068
+* 37FFFFFF 4082FF88
+* BB010010 38210030
+* 60000000 00000000
+
+# Locked stages are struck, in the way players can strike stages with X.
+!Follow Save: Stages on the stage select screen
+* C26B5860 00000031
+* 8061013C 9421FFB0
+* BE610010 828DBC40
+* 82940284 2C140001
+* 40820164 3EA09017
+* 62B5B658 82B50000
+* 7EB5A8F8 3F008057
+* 6318FD28 3AE00000
+* 92F80000 92F80004
+* 92F80008 48000011
+* 2324112C 343E380D
+* 3B570941 7EC802A6
+* 7EBCBC30 739C0001
+* 41820020 7F76B8AE
+* 577EEF3A 3B800001
+* 5F9CD83E 7F78F02E
+* 7F7BE378 7F78F12E
+* 3AF70001 2C17000C
+* 4180FFD0 3F208053
+* 6339E570 3AE00000
+* 7F78B82E 7F99B82E
+* 7F7BE378 7C1BE000
+* 41820010 7F79B92E
+* 3B8000FF 9B99FFFF
+* 3AF70004 2C17000C
+* 4180FFD8 707C0100
+* 418200B4 835D0248
+* 2C1A0000 418000A8
+* 837D0228 281B0001
+* 4181009C 577C1838
+* 7F9CEA14 8BDC0230
+* 7C1AF040 40800088
+* 839C022C 7C9CD0AE
+* 280400FF 41820078
+* 3F808049 639C6000
+* 8B9C0000 281C0002
+* 41810064 7C731B78
+* 7F63DB78 3D80806B
+* 618C8F50 7D8903A6
+* 4E800421 7C641B78
+* 7E639B78 3BC00004
+* 7C9B2378 2C04001F
+* 4180001C 3BC00000
+* 3B64FFE9 2C04002B
+* 4180000C 3BC00008
+* 3B64FFD5 7F98F02E
+* 7F9CDC30 739C0001
+* 4182000C 3B80FFFF
+* 939D0248 BA610010
+* 38210050 00000000
+
+# Two entries belong to stages that Brawl Minus replaced. They are always shown.
+!Follow Save: Stages in the Random Stage Switch (Melee)
+* C26AB860 00000002
+* 7C03002E 60000280
+* 60000000 00000000
+
+!Follow Save: Stages in the Random Stage Switch (Brawl)
+* C26AB8DC 00000002
+* 7C03002E 60000280
+* 60000000 00000000

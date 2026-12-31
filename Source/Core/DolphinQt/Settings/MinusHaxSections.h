@@ -14,11 +14,13 @@
 #include "UICommon/MinusHax.h"
 #include "UICommon/MinusMatchSettings.h"
 
+class QButtonGroup;
 class QCheckBox;
 class QComboBox;
 class QFormLayout;
 class QLabel;
 class QPushButton;
+class QRadioButton;
 class QVBoxLayout;
 
 // Characters or stages that the Random button can pick. Edits a code source file.
@@ -68,6 +70,39 @@ private:
   QLabel* m_status;
   QPushButton* m_allow_all;
   QPushButton* m_allow_none;
+};
+
+// Whether everything is unlocked, or only what's unlocked in the save file. Edits a code source
+// file.
+class UnlocksSection final : public QWidget
+{
+  Q_OBJECT
+public:
+  explicit UnlocksSection(std::string file_name, QWidget* parent = nullptr);
+
+  // Reads the source file again, in case it was edited or the SD card was unpacked.
+  void Reload();
+
+  const std::optional<MinusHax::CodeFile>& GetCodeFile() const { return m_code_file; }
+  // Empty if there is no problem. A missing file is not a problem, its codes are just left alone.
+  const QString& GetProblem() const { return m_problem; }
+
+signals:
+  void Changed();
+
+private:
+  void SetMode(MinusHax::UnlockMode mode);
+  void Update();
+
+  std::string m_file_name;
+  std::string m_path;
+  std::optional<MinusHax::CodeFile> m_code_file;
+  QString m_problem;
+
+  QButtonGroup* m_modes;
+  QRadioButton* m_everything;
+  QRadioButton* m_follow_save;
+  QLabel* m_status;
 };
 
 // The rules and items the game starts with. They are in one file, but on two pages.
