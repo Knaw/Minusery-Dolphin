@@ -1,7 +1,7 @@
 # Builds the Mac app with the Minus Hax tab and replays, for Intel and Apple silicon in one app.
 #
-# Everything needed for the app runs on Intel, because GitHub is often short of Apple silicon
-# machines. Those only run extra checks, which don't hold up the app.
+# Everything runs on Intel, because GitHub's Apple silicon machines never started, and jobs waiting
+# for them make the whole run fail. So the Apple silicon half is built, but not run.
 name: Minus Hax for Mac
 
 on:
@@ -162,16 +162,7 @@ jobs:
         continue-on-error: true
         run: build/Binaries/Tests/tests --gtest_brief=1
       - name: Pack
-        run: |
-          tar -C build/Binaries -cJf app-${{ matrix.arch }}.tar.xz DolphinQt.app
-          tar -C build/Binaries -cJf tests-${{ matrix.arch }}.tar.xz Tests
-      - uses: actions/upload-artifact@v4
-        if: matrix.arch == 'arm64'
-        with:
-          name: tests-arm64
-          path: tests-arm64.tar.xz
-          compression-level: 0
-          retention-days: 7
+        run: tar -C build/Binaries -cJf app-${{ matrix.arch }}.tar.xz DolphinQt.app
       - uses: actions/upload-artifact@v4
         with:
           name: app-${{ matrix.arch }}
@@ -205,14 +196,9 @@ jobs:
           compression-level: 0
 
   smoke-test:
-    name: Open it (${{ matrix.runner }})
+    name: Open it
     needs: package
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [macos-26-intel, macos-15]
-    runs-on: ${{ matrix.runner }}
-    continue-on-error: ${{ matrix.runner == 'macos-15' }}
+    runs-on: macos-26-intel
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
@@ -224,24 +210,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: smoke-test-${{ matrix.runner }}
+          name: smoke-test
           path: results
-
-  test-arm64:
-    name: Test (arm64)
-    needs: build
-    runs-on: macos-15
-    continue-on-error: true
-    timeout-minutes: 30
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: tests-arm64
-      - name: Test Minus Hax and replays
-        run: |
-          tar -xJf tests-arm64.tar.xz
-          codesign -f -s - Tests/tests
-          Tests/tests --gtest_filter='Minus*'
-      - name: Test everything
-        continue-on-error: true
-        run: Tests/tests --gtest_brief=1
