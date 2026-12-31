@@ -90,6 +90,16 @@ std::string GetGCTPath();
 // Path of a source file of the codes, such as "RandomSelect.asm".
 std::string GetSourcePath(std::string_view file_name);
 
+// Where Dolphin keeps its own copies of the source files.
+std::string GetBundledSourceFolder();
+
+// Dolphin comes with the source files that aren't part of Brawl Minus itself. This puts the ones that
+// are missing in the SD sync folder, and never changes the ones that are there. Any file added to
+// Sys/MinusHax (with .txt at the end, or CMake would try to assemble it) is included.
+// Does nothing if the folder has no GCT: packing an SD card from a folder that isn't complete would
+// replace a good one. Returns false if a file couldn't be written.
+bool InstallMissingSourceFiles(const std::string& bundled_folder = GetBundledSourceFolder());
+
 struct SourceFile
 {
   std::string file_name;

@@ -1,0 +1,197 @@
+##################################################################################
+# Random select character toggles for Brawl Minus 5.1.5
+#
+# Characters disabled here are never picked by Random on the character select
+# screen. They stay on the roster and can still be picked by hand.
+#
+# TO USE: copy this file to Source/codes/Extras/ and add this line at the very end
+# of RSBE01.txt, then rebuild the GCT:
+#   .include Source/codes/Extras/RandomSelect.asm
+#
+# TO DISABLE A CHARACTER: delete the ! in front of their code below, then rebuild.
+# TO ENABLE THEM AGAIN:   put the ! back, then rebuild.
+#
+# NOTE: the RSBE01.GCT shipped with 5.1.5 was not built from the RSBE01.txt shipped
+# with it. Rebuilding also changes five small spots in other codes (for example a
+# Default Settings Modifier value). Keep a backup of the shipped GCT.
+#
+# The main code must stay on. If every character is disabled, Random uses everyone.
+##################################################################################
+
+Random Select Filter (main code)
+* C2683154 0000000D
+* 38C00000 38E00000
+* A0BE043A 387E04A4
+* 3D008057 6108FE00
+* 3D20524E 61294F46
+* 7C062800 40800030
+* 7D4330AE 38C60001
+* 280A007F 41810014
+* 554B103A 7D68582E
+* 7C0B4800 4182FFDC
+* 7D4339AE 38E70001
+* 4BFFFFD0 2C070000
+* 41820008 B0FE043A
+* 60000000 00000000
+
+# What the main code does, hooked at $80683154, just after CSSRoster.dat is read:
+#   li 6,0                      # r6 = read index
+#   li 7,0                      # r7 = write index
+#   lhz 5,0x43A(30)             # r5 = random list count (r30 = muSelCharTask)
+#   addi 3,30,0x4A4             # r3 = random list
+#   lis 8,0x8057                # \ r8 = flag table
+#   ori 8,8,0xFE00              # /
+#   lis 9,0x524E                # \ r9 = "RNOF", meaning disabled
+#   ori 9,9,0x4F46              # /
+#   loop: cmpw 6,5
+#   bge done
+#   lbzx 10,3,6                 # character ID
+#   addi 6,6,1
+#   cmplwi 10,0x7F              # IDs past the table are always kept
+#   bgt keep
+#   slwi 11,10,2
+#   lwzx 11,8,11
+#   cmpw 11,9
+#   beq loop                    # disabled: leave it out
+#   keep: stbx 10,3,7
+#   addi 7,7,1
+#   b loop
+#   done: cmpwi 7,0             # everyone disabled: keep the full list
+#   beq end
+#   sth 7,0x43A(30)             # new count
+#   end: nop                    # original instruction
+
+!Random: Disable Bowser
+* 0457FE30 524E4F46
+
+!Random: Disable Captain Falcon
+* 0457FE28 524E4F46
+
+!Random: Disable Charizard
+* 0457FE70 524E4F46
+
+!Random: Disable Diddy Kong
+* 0457FE68 524E4F46
+
+!Random: Disable Donkey Kong
+* 0457FE04 524E4F46
+
+!Random: Disable Dr. Mario
+* 0457FF10 524E4F46
+
+!Random: Disable Falco
+* 0457FE4C 524E4F46
+
+!Random: Disable Fox
+* 0457FE1C 524E4F46
+
+!Random: Disable Ganondorf
+* 0457FE50 524E4F46
+
+!Random: Disable Ice Climbers
+* 0457FE40 524E4F46
+
+!Random: Disable Ike
+* 0457FE84 524E4F46
+
+!Random: Disable Ivysaur
+* 0457FE78 524E4F46
+
+!Random: Disable Jigglypuff
+* 0457FE8C 524E4F46
+
+!Random: Disable King Dedede
+* 0457FE7C 524E4F46
+
+!Random: Disable Kirby
+* 0457FE18 524E4F46
+
+!Random: Disable Link
+* 0457FE08 524E4F46
+
+!Random: Disable Lucario
+* 0457FE80 524E4F46
+
+!Random: Disable Lucas
+* 0457FE64 524E4F46
+
+!Random: Disable Luigi
+* 0457FE24 524E4F46
+
+!Random: Disable Mario
+* 0457FE00 524E4F46
+
+!Random: Disable Marth
+* 0457FE44 524E4F46
+
+!Random: Disable Meta Knight
+* 0457FE58 524E4F46
+
+!Random: Disable Mewtwo
+* 0457FF04 524E4F46
+
+!Random: Disable Mr. Game & Watch
+* 0457FE48 524E4F46
+
+!Random: Disable Ness
+* 0457FE2C 524E4F46
+
+!Random: Disable Olimar
+* 0457FE60 524E4F46
+
+!Random: Disable Peach
+* 0457FE34 524E4F46
+
+!Random: Disable Pichu
+* 0457FEFC 524E4F46
+
+!Random: Disable Pikachu
+* 0457FE20 524E4F46
+
+!Random: Disable Pit
+* 0457FE5C 524E4F46
+
+!Random: Disable R.O.B.
+* 0457FE88 524E4F46
+
+!Random: Disable Ridley
+* 0457FF40 524E4F46
+
+!Random: Disable Roy
+* 0457FF00 524E4F46
+
+!Random: Disable Samus
+* 0457FE0C 524E4F46
+
+!Random: Disable Sheik
+* 0457FE3C 524E4F46
+
+!Random: Disable Snake
+* 0457FE98 524E4F46
+
+!Random: Disable Sonic
+* 0457FE9C 524E4F46
+
+!Random: Disable Squirtle
+* 0457FE74 524E4F46
+
+!Random: Disable Toon Link
+* 0457FE90 524E4F46
+
+!Random: Disable Waluigi
+* 0457FF08 524E4F46
+
+!Random: Disable Wario
+* 0457FE54 524E4F46
+
+!Random: Disable Wolf
+* 0457FE94 524E4F46
+
+!Random: Disable Yoshi
+* 0457FE14 524E4F46
+
+!Random: Disable Zelda
+* 0457FE38 524E4F46
+
+!Random: Disable Zero Suit Samus
+* 0457FE10 524E4F46

@@ -1,0 +1,312 @@
+##################################################################################
+# Stage settings for Brawl Minus 5.1.5: choose which stages Random can pick
+#
+# TO SWITCH A STAGE OFF: delete the ! in front of its code below.
+# TO SWITCH IT BACK ON:  put the ! back.
+# Then save, and apply it with "Stage Settings.bat" in your Brawl Minus folder.
+#
+# A stage that is off is never picked by Random. It stays on the stage select screen
+# and can still be picked by hand.
+#
+# The list is loaded once per launch, on the first character select screen. It
+# replaces the game's own Random Stage Switch, so that menu shows the same choices.
+# Changes made there last until the game is closed.
+#
+# Stages marked (not in the game's menu) can only be switched here. Random in
+# Brawl Minus 5.1.5 could never pick the ones marked (new to Random).
+#
+# The two main codes must stay on. If every stage is off, Random uses all of them.
+# Uses memory 8057FC00-8057FD27.
+##################################################################################
+
+Stage Settings: Load list at launch (main code)
+* C2683170 00000010
+* 3D808057 618CFC00
+* 3D605354 616B4F46
+* 800C0120 7C005800
+* 41820060 916C0120
+* 3D409017 614ABE70
+* 39200000 39000000
+* 38E00001 7CCC482E
+* 7C065800 41820008
+* 7D083B78 54E7083E
+* 39290004 2C09007C
+* 40820010 910A0004
+* 39000000 38E00100
+* 2C0900A4 4180FFD0
+* 80CA0000 54C6061A
+* 7CC64378 90CA0000
+* 7FC3F378 00000000
+
+Stage Settings: Random picks from list (main code)
+* C26B4B2C 00000040
+* 9421FF70 90C10008
+* 9381000C 93A10010
+* 93C10014 93E10018
+* 3F808053 639CE570
+* 3FA08057 63BDFC00
+* 3FE09017 63FFBE70
+* 3BC00000 38E00000
+* 39000000 2C08001F
+* 40800010 39200004
+* 7D0A4378 48000020
+* 2C08002B 40800010
+* 39200000 3948FFE9
+* 4800000C 39200008
+* 3948FFD5 2C080029
+* 41800040 3CA06E00
+* 60A5DFFE 38C8FFD7
+* 7CA53430 70A50001
+* 41820064 2C1E0002
+* 41820050 5506103A
+* 7CBD302E 3CC05354
+* 60C64F46 7C053000
+* 41820044 4800001C
+* 2C1E0002 4182002C
+* 7CBF482E 7CA55430
+* 70A50001 41820028
+* 2C1E0000 40820014
+* 7CBC482E 7CA55430
+* 70A50001 40820010
+* 38A10024 7D0539AE
+* 38E70001 39080001
+* 2C080048 4180FF48
+* 3BDE0001 2C070000
+* 4182FF34 7CFC3B78
+* 7F83E378 3D808003
+* 618CFC7C 7D8903A6
+* 4E800421 38A10024
+* 7C6518AE 38A30001
+* 809D0124 2C1C0001
+* 4182000C 7C052000
+* 4182FFD0 90BD0124
+* 3D808049 38E00000
+* 2C070001 3CA0806B
+* 60A5929C 41800014
+* 38A50008 4182000C
+* 61856000 7CA53A14
+* 88A50000 54E6103A
+* 7CC66214 80C65D04
+* 38800000 48000014
+* 7C0620AE 7C001800
+* 41820034 38840001
+* 7C042800 4180FFEC
+* 38E70001 2C070003
+* 4180FFA8 38E00000
+* 38800000 80CC5D04
+* 88660000 3CA0806B
+* 88A5929C 618C6000
+* 98EC0000 98BB0230
+* 7CE03B78 38A00001
+* 80C10008 8381000C
+* 83A10010 83C10014
+* 83E10018 38210090
+* 3D80806B 618C4B34
+* 7D8903A6 4E800420
+* 60000000 00000000
+
+##### Stage select page 1 #####
+
+!Stage: Disable 75m
+* 0457FC10 53544F46
+
+# (not in the game's menu, new to Random)
+!Stage: Disable Another Dimension
+* 0457FCC8 53544F46
+
+!Stage: Disable Battlefield
+* 0457FC00 53544F46
+
+!Stage: Disable Brawl Minus Arena
+* 0457FC8C 53544F46
+
+!Stage: Disable Brinstar
+* 0457FC7C 53544F46
+
+!Stage: Disable Castle Siege
+* 0457FC40 53544F46
+
+!Stage: Disable Delfino Plaza
+* 0457FC08 53544F46
+
+!Stage: Disable Dream Land
+* 0457FC74 53544F46
+
+!Stage: Disable Final Destination
+* 0457FC04 53544F46
+
+!Stage: Disable Fountain of Dreams
+* 0457FC88 53544F46
+
+!Stage: Disable Frigate Orpheon
+* 0457FC1C 53544F46
+
+!Stage: Disable Green Hill Zone
+* 0457FC60 53544F46
+
+!Stage: Disable Hyrule Castle
+* 0457FC84 53544F46
+
+!Stage: Disable Luigi's Mansion
+* 0457FC0C 53544F46
+
+!Stage: Disable Lylat Cruise
+* 0457FC28 53544F46
+
+!Stage: Disable New Pork City
+* 0457FC54 53544F46
+
+!Stage: Disable Norfair
+* 0457FC18 53544F46
+
+# (not in the game's menu, new to Random)
+!Stage: Disable Peach's Castle 64
+* 0457FCD0 53544F46
+
+!Stage: Disable Pokemon Stadium
+* 0457FC80 53544F46
+
+!Stage: Disable Rumble Falls
+* 0457FC14 53544F46
+
+!Stage: Disable Skyworld
+* 0457FC4C 53544F46
+
+!Stage: Disable Smashville
+* 0457FC58 53544F46
+
+!Stage: Disable Spear Pillar
+* 0457FC30 53544F46
+
+!Stage: Disable Temple
+* 0457FC68 53544F46
+
+!Stage: Disable WarioWare
+* 0457FC44 53544F46
+
+!Stage: Disable Yoshi's Island (Brawl)
+* 0457FC20 53544F46
+
+!Stage: Disable Yoshi's Story
+* 0457FC9C 53544F46
+
+##### Stage select page 2 #####
+
+# (not in the game's menu)
+!Stage: Disable Big Blue
+* 0457FCB0 53544F46
+
+# (not in the game's menu, new to Random)
+!Stage: Disable Bridge of Eldin
+* 0457FCA8 53544F46
+
+# (not in the game's menu, new to Random)
+!Stage: Disable Corneria
+* 0457FCAC 53544F46
+
+!Stage: Disable Distant Planet
+* 0457FC48 53544F46
+
+!Stage: Disable Flat Zone
+* 0457FC90 53544F46
+
+# (not in the game's menu, new to Random)
+!Stage: Disable Gyromite
+* 0457FCE0 53544F46
+
+!Stage: Disable Halberd
+* 0457FC24 53544F46
+
+!Stage: Disable Hanenbow
+* 0457FC78 53544F46
+
+!Stage: Disable Jungle Japes
+* 0457FC6C 53544F46
+
+# (not in the game's menu)
+!Stage: Disable Kongo Jungle
+* 0457FCC4 53544F46
+
+!Stage: Disable Lavender Town
+* 0457FC3C 53544F46
+
+!Stage: Disable Mario Bros.
+* 0457FC50 53544F46
+
+# (not in the game's menu)
+!Stage: Disable Mario Circuit
+* 0457FCB4 53544F46
+
+# (not in the game's menu, new to Random)
+!Stage: Disable Metal Cavern
+* 0457FCCC 53544F46
+
+# (not in the game's menu)
+!Stage: Disable Mushroom Kingdom
+* 0457FCC0 53544F46
+
+# (not in the game's menu)
+!Stage: Disable Mushroomy Kingdom
+* 0457FCB8 53544F46
+
+!Stage: Disable Onett
+* 0457FC70 53544F46
+
+!Stage: Disable PictoChat
+* 0457FC64 53544F46
+
+!Stage: Disable Pirate Ship
+* 0457FCA0 53544F46
+
+!Stage: Disable Pokemon Stadium 2
+* 0457FC2C 53544F46
+
+!Stage: Disable Port Town Aero Dive
+* 0457FC38 53544F46
+
+!Stage: Disable Rainbow Cruise
+* 0457FC98 53544F46
+
+!Stage: Disable Shadow Moses Island
+* 0457FC5C 53544F46
+
+!Stage: Disable Summit
+* 0457FC34 53544F46
+
+!Stage: Disable Trophy Room
+* 0457FC94 53544F46
+
+# (not in the game's menu)
+!Stage: Disable Venus Lighthouse
+* 0457FCBC 53544F46
+
+# (not in the game's menu, new to Random)
+!Stage: Disable Yoshi's Island (Melee)
+* 0457FCD4 53544F46
+
+##### Stage select page 3 #####
+
+# (not in the game's menu, new to Random)
+!Stage: Disable Fawful's Lair
+* 0457FD10 53544F46
+
+# (not in the game's menu, new to Random)
+!Stage: Disable Green Greens
+* 0457FD08 53544F46
+
+# (not in the game's menu, new to Random)
+!Stage: Disable King of the Hill
+* 0457FD0C 53544F46
+
+# (not in the game's menu, new to Random)
+!Stage: Disable Lethal League
+* 0457FD1C 53544F46
+
+# (not in the game's menu, new to Random)
+!Stage: Disable Subspace
+* 0457FD18 53544F46
+
+# (not in the game's menu, new to Random)
+Stage: Disable Training Room
+* 0457FCDC 53544F46
+

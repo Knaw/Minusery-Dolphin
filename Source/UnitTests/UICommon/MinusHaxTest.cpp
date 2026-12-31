@@ -378,3 +378,53 @@ TEST(MinusHax, PackageReplacesOnlyItsFiles)
 
   File::DeleteDirRecursively(user_dir);
 }
+
+TEST(MinusHax, InstallsMissingSourceFiles)
+{
+  const std::string user_dir = File::CreateTempDir();
+  ASSERT_FALSE(user_dir.empty());
+  UICommon::SetUserDirectory(user_dir);
+  std::string bundled_folder = File::GetExeDirectory();
+#ifdef __APPLE__
+  // Without an app bundle, this is one level too high.
+  bundled_folder += "/Tests";
+#endif
+  bundled_folder += "/Sys/MinusHax/";
+  ASSERT_TRUE(File::IsDirectory(bundled_folder));
+  const std::string characters = MinusHax::GetSourcePath("RandomSelect.asm");
+  const std::string stages = MinusHax::GetSourcePath("StageSelect.asm");
+
+  // Without a GCT, nothing is put in the folder.
+  EXPECT_TRUE(MinusHax::InstallMissingSourceFiles(bundled_folder));
+  EXPECT_FALSE(File::Exists(characters));
+
+  const std::string gct = GCT({0x04000000, 0x12345678});
+  ASSERT_TRUE(File::CreateFullPath(MinusHax::GetGCTPath()));
+  ASSERT_TRUE(File::WriteStringToFile(MinusHax::GetGCTPath(), gct));
+  ASSERT_TRUE(MinusHax::SaveTextFile(characters, "Changed by the user"));
+  EXPECT_TRUE(MinusHax::InstallMissingSourceFiles(bundled_folder));
+
+  std::string text;
+  ASSERT_TRUE(File::ReadFileToString(characters, text));
+  EXPECT_EQ(text, "Changed by the user");
+  ASSERT_TRUE(File::ReadFileToString(stages, text));
+  const auto stage_file = MinusHax::CodeFile::Parse(text);
+  ASSERT_TRUE(stage_file);
+  EXPECT_EQ(MinusHax::GetRandomToggles(*stage_file, MinusHax::RANDOM_STAGE_PREFIX).size(), 60u);
+
+  ASSERT_TRUE(File::Delete(characters));
+  EXPECT_TRUE(MinusHax::InstallMissingSourceFiles(bundled_folder));
+  ASSERT_TRUE(File::ReadFileToString(characters, text));
+  const auto character_file = MinusHax::CodeFile::Parse(text);
+  ASSERT_TRUE(character_file);
+  for (const auto& toggle :
+       MinusHax::GetRandomToggles(*character_file, MinusHax::RANDOM_CHARACTER_PREFIX))
+  {
+    EXPECT_TRUE(toggle.allowed) << toggle.name;
+  }
+
+  const std::vector<MinusHax::CodeFile> code_files{*character_file, *stage_file};
+  EXPECT_FALSE(MinusHax::Compile(gct, code_files).error);
+
+  File::DeleteDirRecursively(user_dir);
+}

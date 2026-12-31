@@ -131,6 +131,7 @@ void MinusHaxPane::CreateCompileSection(QVBoxLayout* main_layout)
 
 void MinusHaxPane::Reload()
 {
+  MinusHax::InstallMissingSourceFiles();
   m_characters->Reload();
   m_stages->Reload();
   m_match_settings->Reload();

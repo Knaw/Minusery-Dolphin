@@ -8,6 +8,7 @@
 
 #include "Common/Align.h"
 #include "Common/FatFsUtil.h"
+#include "Common/FileSearch.h"
 #include "Common/FileUtil.h"
 #include "Common/Logging/Log.h"
 #include "Common/StringUtil.h"
@@ -290,6 +291,36 @@ std::string GetGCTPath()
 std::string GetSourcePath(std::string_view file_name)
 {
   return File::GetUserPath(D_WIISDCARDSYNCFOLDER_IDX) + SD_SOURCE_FOLDER + std::string(file_name);
+}
+
+std::string GetBundledSourceFolder()
+{
+  return File::GetSysDirectory() + "MinusHax/";
+}
+
+bool InstallMissingSourceFiles(const std::string& bundled_folder)
+{
+  if (!File::Exists(GetGCTPath()))
+    return true;
+
+  constexpr std::string_view EXTENSION = ".txt";
+  bool success = true;
+  for (const std::string& bundled_path : Common::DoFileSearch(bundled_folder, EXTENSION))
+  {
+    std::string file_name = PathToFileName(bundled_path);
+    file_name.resize(file_name.size() - EXTENSION.size());
+    const std::string path = GetSourcePath(file_name);
+    if (File::Exists(path))
+      continue;
+
+    std::string text;
+    if (!File::ReadFileToString(bundled_path, text) || !SaveTextFile(path, text))
+    {
+      ERROR_LOG_FMT(COMMON, "Failed to install {}", path);
+      success = false;
+    }
+  }
+  return success;
 }
 
 PackageResult Package(const std::string& gct, std::span<const SourceFile> source_files)
