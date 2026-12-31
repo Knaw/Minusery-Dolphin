@@ -43,11 +43,13 @@ constexpr ImVec2 WIDE_SIZE{100, 56};
 // With the buttons above the sticks.
 constexpr ImVec2 TALL_SIZE{50, 80};
 
-// Where the game shows the players' damage, as parts of the picture's width and height.
-constexpr float DAMAGE_BOTTOM = 0.947f;
+// Where the game shows the players' damage, as parts of the picture's width and height. Measured in
+// Brawl Minus with 2, 3 and 4 fighters. A display is 0.145 wide, also with three digits, and the
+// see-through emblem behind it reaches up to 0.011 further to the right.
+constexpr float DAMAGE_BOTTOM = 0.945f;
 
 // With two fighters, there's room for the wide drawing on the outer sides of their damage.
-constexpr std::array<float, 2> OUTER_SIDES{0.312f, 0.728f};
+constexpr std::array<float, 2> OUTER_SIDES{0.314f, 0.726f};
 // As a part of the picture's height.
 constexpr float WIDE_WIDTH = 0.29f;
 // Smaller than this many pixels it's hard to read, so in a small window it takes a larger part of
@@ -57,11 +59,13 @@ constexpr float WIDE_ROOM = 0.26f;
 
 // With more, everyone has the tall drawing in the gap on the right of their damage. These are the
 // centers of the gaps. The last fighter of four is closer to the others.
-constexpr std::array<float, 3> GAPS_OF_THREE{0.400f, 0.628f, 0.857f};
-constexpr std::array<float, 4> GAPS_OF_FOUR{0.286f, 0.514f, 0.736f, 0.954f};
-// As a part of the picture's width. The smallest gap is 0.079.
-constexpr float TALL_WIDTH = 0.0695f;
-constexpr float TALL_BOTTOM = 0.957f;
+constexpr std::array<float, 3> GAPS_OF_THREE{0.4105f, 0.6265f, 0.8425f};
+constexpr std::array<float, 4> GAPS_OF_FOUR{0.291f, 0.5185f, 0.7405f, 0.9565f};
+// As a part of the picture's width. The smallest gaps are 0.070.
+constexpr float TALL_WIDTH = 0.066f;
+// The names under the portraits end a bit higher, but like this it isn't higher than the stock
+// icons.
+constexpr float TALL_BOTTOM = 0.96f;
 
 // The game's sticks don't get further than this.
 constexpr float MAX_STICK = 102;
