@@ -25,6 +25,9 @@ Needs macOS 11 or later. Works on Intel and Apple silicon.
    Do this again after you change something there, such as "Follow the save file"
    on the Unlocks page.
 
+Brawl Minus starts with a black screen and without sound until the character
+select screen is ready. That's the fast start, which skips the opening screen.
+
 Every match is recorded. Tools > Brawl Minus Replays plays them again and lists
 the best moments of each one. During a replay, the players' controllers are shown
 over the game. "Show Inputs" in the same window turns them off.
