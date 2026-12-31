@@ -24,7 +24,8 @@ Needs macOS 11 or later. Works on Intel and Apple silicon.
    .asm files have to be copied.
 
 Every match is recorded. Tools > Brawl Minus Replays plays them again and lists
-the best moments of each one.
+the best moments of each one. During a replay, the players' controllers are shown
+over the game. "Show Inputs" in the same window turns them off.
 
 If a game misbehaves on Apple silicon: select the app, choose File > Get Info,
 turn on "Open using Rosetta", and try again.
