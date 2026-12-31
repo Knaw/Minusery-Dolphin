@@ -14,7 +14,10 @@
 #include "Core/Config/MainSettings.h"
 #include "UICommon/MinusHax.h"
 #include "UICommon/MinusMatchSettings.h"
+#include "UICommon/MinusSaveFile.h"
 #include "UICommon/UICommon.h"
+
+using namespace std::string_literals;
 
 namespace
 {
@@ -383,14 +386,19 @@ TEST(MinusHax, PackageReplacesOnlyItsFiles)
 
 namespace
 {
-std::string GetRealBundledFolder()
+std::string GetRealSysFolder()
 {
   std::string folder = File::GetExeDirectory();
 #ifdef __APPLE__
   // Without an app bundle, this is one level too high.
   folder += "/Tests";
 #endif
-  return folder + "/Sys/MinusHax/";
+  return folder + "/Sys/";
+}
+
+std::string GetRealBundledFolder()
+{
+  return GetRealSysFolder() + "MinusHax/";
 }
 }  // namespace
 
@@ -606,5 +614,66 @@ TEST(MinusHax, FindsLaunchProblems)
   EXPECT_FALSE(MinusHax::IsLauncher("/does not exist/other.dol"));
 
   Config::Shutdown();
+  File::DeleteDirRecursively(user_dir);
+}
+
+TEST(MinusHax, ChangesSaveFile)
+{
+  const std::string user_dir = File::CreateTempDir();
+  ASSERT_FALSE(user_dir.empty());
+  UICommon::SetUserDirectory(user_dir);
+  const std::string save_folder =
+      File::GetUserPath(D_WIIROOT_IDX) + "/title/00010000/52534245/data/";
+  const std::string completed = GetRealSysFolder() + "NetplaySave/title/00010000/52534245/data";
+  EXPECT_TRUE(
+      MinusHax::GetCompletedSaveFolder().ends_with("NetplaySave/title/00010000/52534245/data"));
+  const auto read = [](const std::string& path) {
+    std::string contents;
+    EXPECT_TRUE(File::ReadFileToString(path, contents)) << path;
+    return contents;
+  };
+
+  // All characters and stages are unlocked in the save file that Dolphin comes with.
+  const std::string completed_save = read(completed + "/autosv0.bin");
+  ASSERT_EQ(completed_save.size(), 50816u);
+  EXPECT_EQ(read(completed + "/autosv1.bin"), completed_save);
+  EXPECT_EQ(completed_save.substr(8, 8), "\xB6\xDB\x6D\xB6\x00\x00\x03\x6D"s);
+  EXPECT_EQ(completed_save.substr(0x20, 4), "\x00\x00\x0F\xFF"s);
+
+  // Nothing to back up yet
+  EXPECT_FALSE(MinusHax::HasSaveFile());
+  MinusHax::SaveFileResult result = MinusHax::ClearSaveFile();
+  EXPECT_EQ(result.error, MinusHax::SaveFileError::None);
+  EXPECT_EQ(result.backup_folder, "");
+
+  ASSERT_TRUE(File::CreateFullPath(save_folder));
+  ASSERT_TRUE(File::WriteStringToFile(save_folder + "autosv0.bin", "mine"));
+  ASSERT_TRUE(File::WriteStringToFile(save_folder + "extra.bin", "mine too"));
+  EXPECT_TRUE(MinusHax::HasSaveFile());
+
+  result = MinusHax::RestoreCompletedSaveFile(user_dir + "/missing");
+  EXPECT_EQ(result.error, MinusHax::SaveFileError::CompletedSaveMissing);
+  EXPECT_EQ(read(save_folder + "autosv0.bin"), "mine");
+
+  result = MinusHax::RestoreCompletedSaveFile(completed);
+  EXPECT_EQ(result.error, MinusHax::SaveFileError::None);
+  EXPECT_EQ(read(result.backup_folder + "/autosv0.bin"), "mine");
+  EXPECT_EQ(read(result.backup_folder + "/extra.bin"), "mine too");
+  EXPECT_FALSE(File::Exists(save_folder + "extra.bin"));
+  const auto files = File::ScanDirectoryTree(completed, false).children;
+  EXPECT_EQ(files.size(), 10u);
+  EXPECT_EQ(File::ScanDirectoryTree(save_folder, false).children.size(), files.size());
+  for (const File::FSTEntry& file : files)
+    EXPECT_EQ(read(save_folder + file.virtualName), read(file.physicalName));
+
+  // Also within the same second, each backup has its own folder.
+  const std::string first_backup = result.backup_folder;
+  result = MinusHax::ClearSaveFile();
+  EXPECT_EQ(result.error, MinusHax::SaveFileError::None);
+  EXPECT_NE(result.backup_folder, first_backup);
+  EXPECT_EQ(read(result.backup_folder + "/autosv0.bin"), completed_save);
+  EXPECT_EQ(read(first_backup + "/autosv0.bin"), "mine");
+  EXPECT_FALSE(MinusHax::HasSaveFile());
+
   File::DeleteDirRecursively(user_dir);
 }

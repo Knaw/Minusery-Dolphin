@@ -13,6 +13,7 @@
 
 #include "UICommon/MinusHax.h"
 #include "UICommon/MinusMatchSettings.h"
+#include "UICommon/MinusSaveFile.h"
 
 class QButtonGroup;
 class QCheckBox;
@@ -87,12 +88,19 @@ public:
   // Empty if there is no problem. A missing file is not a problem, its codes are just left alone.
   const QString& GetProblem() const { return m_problem; }
 
+  // Turns the save file buttons on or off.
+  void UpdateSaveFile();
+
 signals:
   void Changed();
 
 private:
   void SetMode(MinusHax::UnlockMode mode);
   void Update();
+  QWidget* CreateSaveFileGroup();
+  void ClearSaveFile();
+  void RestoreCompletedSaveFile();
+  void ShowSaveFileResult(const MinusHax::SaveFileResult& result, const QString& success);
 
   std::string m_file_name;
   std::string m_path;
@@ -103,6 +111,9 @@ private:
   QRadioButton* m_everything;
   QRadioButton* m_follow_save;
   QLabel* m_status;
+  QLabel* m_save_status;
+  QPushButton* m_clear_save;
+  QPushButton* m_restore_save;
 };
 
 // The rules and items the game starts with. They are in one file, but on two pages.

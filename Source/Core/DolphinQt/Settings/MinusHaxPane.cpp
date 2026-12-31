@@ -201,6 +201,7 @@ void MinusHaxPane::UpdateCompileSection()
   const bool running = !Core::IsUninitialized(Core::System::GetInstance());
   const QString problem = GetProblem();
   m_compile_button->setEnabled(problem.isEmpty() && !running);
+  m_unlocks->UpdateSaveFile();
 
   std::optional<std::string> gct;
   if (!problem.isEmpty())

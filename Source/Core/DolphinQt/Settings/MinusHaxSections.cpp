@@ -26,6 +26,9 @@
 
 #include "Common/FileUtil.h"
 
+#include "Core/Core.h"
+#include "Core/System.h"
+
 #include "DolphinQt/QtUtils/ModalMessageBox.h"
 #include "DolphinQt/QtUtils/NonDefaultQPushButton.h"
 
@@ -268,8 +271,7 @@ UnlocksSection::UnlocksSection(std::string file_name, QWidget* parent)
          "unlocked together with Marth, and Mewtwo together with Lucario.</li>"
          "<li>Locked stages look like struck stages and can't be picked, by hand or by Random.</li>"
          "<li>All-Star Mode, Boss Battles, More Rules, the Random Stage Switch and the Target "
-         "Smash "
-         "levels have to be unlocked too.</li>"
+         "Smash levels have to be unlocked too.</li>"
          "<li>New characters can challenge you after a match. Brawl Minus normally turns this "
          "off.</li>"
          "</ul>"
@@ -278,6 +280,7 @@ UnlocksSection::UnlocksSection(std::string file_name, QWidget* parent)
 
   m_status = CreateWrappedLabel();
   layout->addWidget(m_status);
+  layout->addWidget(CreateSaveFileGroup());
   layout->addStretch(1);
 
   connect(m_everything, &QRadioButton::clicked, this,
@@ -303,6 +306,119 @@ void UnlocksSection::Reload()
                       .arg(NativePath(m_path));
   }
   Update();
+}
+
+QWidget* UnlocksSection::CreateSaveFileGroup()
+{
+  auto* const group = new QGroupBox(tr("Save File"));
+  auto* const layout = new QVBoxLayout{group};
+  layout->addWidget(CreateWrappedLabel(
+      tr("Start over with a new save file, or go back to the completed one that comes with Brawl "
+         "Minus. The current save file is backed up first. Doesn't need compiling.")));
+
+  m_clear_save = new NonDefaultQPushButton(tr("Clear Save File..."));
+  m_restore_save = new NonDefaultQPushButton(tr("Restore Completed Save File..."));
+  auto* const buttons = new QHBoxLayout;
+  buttons->addWidget(m_clear_save);
+  buttons->addWidget(m_restore_save);
+  layout->addLayout(buttons);
+
+  m_save_status = CreateWrappedLabel();
+  layout->addWidget(m_save_status);
+
+  connect(m_clear_save, &QPushButton::clicked, this, &UnlocksSection::ClearSaveFile);
+  connect(m_restore_save, &QPushButton::clicked, this, &UnlocksSection::RestoreCompletedSaveFile);
+  return group;
+}
+
+void UnlocksSection::UpdateSaveFile()
+{
+  const bool running = !Core::IsUninitialized(Core::System::GetInstance());
+  const bool has_save = MinusHax::HasSaveFile();
+  m_clear_save->setEnabled(!running && has_save);
+  m_restore_save->setEnabled(!running);
+
+  if (running)
+    m_save_status->setText(tr("Stop the game to change the save file."));
+  else if (!has_save)
+    m_save_status->setText(tr("There is no save file. The game makes a new one when it starts."));
+  m_save_status->setVisible(running || !has_save);
+}
+
+void UnlocksSection::ClearSaveFile()
+{
+  if (ModalMessageBox::question(
+          this, tr("Clear Save File"),
+          tr("Clear the save file? This removes all unlocks, records, trophies and Subspace "
+             "Emissary progress, and the custom stages, snapshots and replays in the save file.\n\n"
+             "The current save file is backed up first."),
+          ModalMessageBox::Yes | ModalMessageBox::Cancel,
+          ModalMessageBox::Cancel) != ModalMessageBox::Yes)
+  {
+    return;
+  }
+
+  QString success = tr("The save file was cleared. The game makes a new one when it starts.");
+  if (!m_code_file || MinusHax::GetUnlockMode(*m_code_file) != MinusHax::UnlockMode::FollowSave)
+  {
+    success += QStringLiteral("\n\n") +
+               tr("Brawl Minus still unlocks everything. To start with only what the new save file "
+                  "has, pick \"Follow the save file\", then use Compile and Package GCT.");
+  }
+  ShowSaveFileResult(MinusHax::ClearSaveFile(), success);
+}
+
+void UnlocksSection::RestoreCompletedSaveFile()
+{
+  if (ModalMessageBox::question(
+          this, tr("Restore Completed Save File"),
+          tr("Replace the save file with the completed one that comes with Brawl Minus? Your "
+             "records and Subspace Emissary progress are replaced too, and so are the custom "
+             "stages, snapshots and replays in the save file.\n\n"
+             "The current save file is backed up first."),
+          ModalMessageBox::Yes | ModalMessageBox::Cancel,
+          ModalMessageBox::Cancel) != ModalMessageBox::Yes)
+  {
+    return;
+  }
+
+  ShowSaveFileResult(MinusHax::RestoreCompletedSaveFile(),
+                     tr("The completed save file is in place. Start the game to use it."));
+}
+
+void UnlocksSection::ShowSaveFileResult(const MinusHax::SaveFileResult& result,
+                                        const QString& success)
+{
+  UpdateSaveFile();
+
+  QString text;
+  switch (result.error)
+  {
+  case MinusHax::SaveFileError::None:
+    text = success;
+    break;
+  case MinusHax::SaveFileError::CompletedSaveMissing:
+    text = tr("The completed save file was not found in %1. Nothing was changed.")
+               .arg(NativePath(MinusHax::GetCompletedSaveFolder()));
+    break;
+  case MinusHax::SaveFileError::BackupFailed:
+    text = tr("The current save file could not be backed up. Nothing was changed.");
+    break;
+  case MinusHax::SaveFileError::WriteFailed:
+    text = tr("The save file could not be changed. Make sure that no other program is using it, "
+              "then try again.");
+    break;
+  }
+  if (!result.backup_folder.empty())
+  {
+    text += QStringLiteral("\n\n") +
+            tr("The previous save file was saved in %1.").arg(NativePath(result.backup_folder));
+  }
+
+  if (result.error == MinusHax::SaveFileError::None)
+    ModalMessageBox::information(this, tr("Minus Hax"), text);
+  else
+    ModalMessageBox::critical(this, tr("Minus Hax"), text);
 }
 
 void UnlocksSection::SetMode(MinusHax::UnlockMode mode)
