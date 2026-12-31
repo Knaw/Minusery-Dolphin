@@ -23,5 +23,8 @@ Needs macOS 11 or later. Works on Intel and Apple silicon.
    our codes are on the SD card. The app has everything it needs for that, no
    .asm files have to be copied.
 
+Every match is recorded. Tools > Brawl Minus Replays plays them again and lists
+the best moments of each one.
+
 If a game misbehaves on Apple silicon: select the app, choose File > Get Info,
 turn on "Open using Rosetta", and try again.
