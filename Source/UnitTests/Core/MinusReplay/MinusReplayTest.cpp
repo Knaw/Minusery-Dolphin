@@ -20,6 +20,7 @@
 #include "Core/HW/Memmap.h"
 #include "Core/MinusReplay/ReplayFile.h"
 #include "Core/MinusReplay/ReplayManager.h"
+#include "Core/MinusReplay/ReplayMoments.h"
 #include "Core/PowerPC/PowerPC.h"
 #include "Core/System.h"
 #include "UICommon/UICommon.h"
@@ -836,4 +837,188 @@ TEST_F(MinusReplayHookTest, OtherGames)
     Step(i);
   HookRecordingStop(m_guard);
   EXPECT_TRUE(Common::DoFileSearch(GetReplayDirectory(), FILE_EXTENSION).empty());
+}
+
+namespace
+{
+constexpr u16 STANDING = 0x00;
+constexpr u16 IN_AIR = 0x0E;
+constexpr u16 LAUNCHED = 0x45;
+constexpr u16 LOST_STOCK = 0xBD;
+
+// Two players who stand still for a minute, 80 apart.
+Replay MakeMatch()
+{
+  Replay replay;
+  replay.start = MakeGameStart();
+  replay.frames.resize(3600);
+  for (Frame& frame : replay.frames)
+  {
+    frame.after = {{0, false, 0, 3, STANDING, -40.0f, 0.0f, 1.0f, 0.0f},
+                   {2, false, 0x30, 3, STANDING, 40.0f, 0.0f, -1.0f, 0.0f}};
+  }
+  return replay;
+}
+
+void Hit(Replay* replay, size_t fighter, u32 frame, float damage, u32 stun)
+{
+  for (u32 i = frame; i < replay->frames.size(); ++i)
+  {
+    replay->frames[i].after[fighter].damage += damage;
+    if (i < frame + stun)
+      replay->frames[i].after[fighter].action = LAUNCHED;
+  }
+}
+
+// The fighter flies off to the right before that.
+void KnockOut(Replay* replay, size_t fighter, u32 frame)
+{
+  for (u32 i = 0; i < 20; ++i)
+  {
+    FighterState& state = replay->frames[frame - 20 + i].after[fighter];
+    state.action = LAUNCHED;
+    state.x += 10.0f * i;
+  }
+  for (u32 i = frame; i < replay->frames.size(); ++i)
+  {
+    FighterState& state = replay->frames[i].after[fighter];
+    state.damage = 0;
+    --state.stocks;
+    if (i < frame + 60)
+      state.action = LOST_STOCK;
+  }
+}
+}  // namespace
+
+TEST(MinusReplayMomentsTest, QuietMatch)
+{
+  EXPECT_TRUE(FindMoments(Replay{}).empty());
+  Replay replay = MakeMatch();
+  // Two hits with time in between aren't a combo, whatever the damage.
+  Hit(&replay, 1, 100, 20, 30);
+  Hit(&replay, 1, 200, 20, 30);
+  EXPECT_TRUE(FindMoments(replay).empty());
+}
+
+TEST(MinusReplayMomentsTest, Combo)
+{
+  Replay replay = MakeMatch();
+  Hit(&replay, 1, 500, 10, 40);
+  Hit(&replay, 1, 530, 12, 40);
+  Hit(&replay, 1, 573, 15, 40);
+  const std::vector<Moment> moments = FindMoments(replay);
+  ASSERT_EQ(moments.size(), 1u);
+  EXPECT_EQ(moments[0].kind, MomentKind::Combo);
+  EXPECT_EQ(moments[0].player, 2);
+  EXPECT_EQ(moments[0].other_player, 0);
+  EXPECT_EQ(moments[0].combo_hits, 3u);
+  EXPECT_FLOAT_EQ(moments[0].combo_damage, 37);
+  EXPECT_EQ(moments[0].first_frame, 380u);
+  EXPECT_EQ(moments[0].frame, 573u);
+  EXPECT_EQ(moments[0].last_frame, 693u);
+}
+
+TEST(MinusReplayMomentsTest, KO)
+{
+  Replay replay = MakeMatch();
+  Hit(&replay, 1, 1000, 30, 40);
+  Hit(&replay, 1, 1030, 30, 40);
+  KnockOut(&replay, 1, 1070);
+  const std::vector<Moment> moments = FindMoments(replay);
+  // The combo is part of the KO.
+  ASSERT_EQ(moments.size(), 1u);
+  EXPECT_EQ(moments[0].kind, MomentKind::KO);
+  EXPECT_EQ(moments[0].player, 2);
+  EXPECT_EQ(moments[0].other_player, 0);
+  EXPECT_EQ(moments[0].frame, 1070u);
+  EXPECT_EQ(moments[0].side, Side::Right);
+  EXPECT_FLOAT_EQ(moments[0].damage, 60);
+  EXPECT_FLOAT_EQ(moments[0].combo_damage, 60);
+  EXPECT_FALSE(moments[0].is_last_stock);
+}
+
+TEST(MinusReplayMomentsTest, SideOfKO)
+{
+  // Where the last frame before the KO was, from a real match for the first two.
+  const std::array<std::pair<std::array<float, 2>, Side>, 4> cases{{
+      {{239.5f, 36.5f}, Side::Right},
+      {{88.0f, 179.3f}, Side::Top},
+      {{-30.0f, -140.0f}, Side::Bottom},
+      {{-240.0f, 60.0f}, Side::Left},
+  }};
+  for (const auto& [position, side] : cases)
+  {
+    Replay replay = MakeMatch();
+    Hit(&replay, 1, 1000, 30, 40);
+    KnockOut(&replay, 1, 1040);
+    replay.frames[1039].after[1].x = position[0];
+    replay.frames[1039].after[1].y = position[1];
+    const std::vector<Moment> moments = FindMoments(replay);
+    ASSERT_EQ(moments.size(), 1u);
+    EXPECT_EQ(moments[0].side, side);
+  }
+}
+
+TEST(MinusReplayMomentsTest, KindsOfKO)
+{
+  Replay replay = MakeMatch();
+  // Nobody touched player 1.
+  KnockOut(&replay, 0, 600);
+  // Player 1 is at 130% when taking a stock.
+  Hit(&replay, 0, 900, 130, 10);
+  Hit(&replay, 1, 1200, 50, 40);
+  KnockOut(&replay, 1, 1240);
+  // Both at once. For player 1 it's the last stock but one.
+  Hit(&replay, 0, 2000, 10, 40);
+  Hit(&replay, 1, 2000, 10, 40);
+  KnockOut(&replay, 0, 2050);
+  KnockOut(&replay, 1, 2080);
+  const std::vector<Moment> moments = FindMoments(replay);
+  ASSERT_EQ(moments.size(), 3u);
+  EXPECT_EQ(moments[0].kind, MomentKind::SelfDestruct);
+  EXPECT_EQ(moments[0].player, 0);
+  EXPECT_EQ(moments[1].kind, MomentKind::Clutch);
+  EXPECT_EQ(moments[1].player, 2);
+  EXPECT_FLOAT_EQ(moments[1].other_damage, 130);
+  EXPECT_EQ(moments[2].kind, MomentKind::DoubleKO);
+  EXPECT_EQ(moments[2].player, 0);
+  EXPECT_EQ(moments[2].other_player, 2);
+  EXPECT_GT(moments[1].score, moments[0].score);
+}
+
+TEST(MinusReplayMomentsTest, Comeback)
+{
+  Replay replay = MakeMatch();
+  Hit(&replay, 0, 300, 20, 40);
+  KnockOut(&replay, 0, 340);
+  Hit(&replay, 0, 700, 20, 40);
+  KnockOut(&replay, 0, 740);
+  for (const u32 frame : {1200, 1800, 2400})
+  {
+    Hit(&replay, 1, frame, 50, 40);
+    KnockOut(&replay, 1, frame + 40);
+  }
+  const std::vector<Moment> moments = FindMoments(replay);
+  ASSERT_EQ(moments.size(), 5u);
+  EXPECT_EQ(moments[3].kind, MomentKind::KO);
+  EXPECT_EQ(moments[4].kind, MomentKind::Comeback);
+  EXPECT_TRUE(moments[4].is_last_stock);
+  EXPECT_EQ(moments[4].GetStars(), 5);
+}
+
+TEST(MinusReplayMomentsTest, CloseCall)
+{
+  Replay replay = MakeMatch();
+  for (u32 i = 1000; i < 1100; ++i)
+  {
+    FighterState& state = replay.frames[i].after[0];
+    state.action = IN_AIR;
+    state.x = -40.0f - 2.0f * std::min(i - 1000, 1100 - i);
+  }
+  const std::vector<Moment> moments = FindMoments(replay);
+  ASSERT_EQ(moments.size(), 1u);
+  EXPECT_EQ(moments[0].kind, MomentKind::CloseCall);
+  EXPECT_EQ(moments[0].player, 0);
+  EXPECT_EQ(moments[0].side, Side::Left);
+  EXPECT_EQ(moments[0].frame, 1050u);
 }

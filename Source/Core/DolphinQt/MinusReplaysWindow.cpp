@@ -15,8 +15,10 @@
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
+#include <QLineEdit>
 #include <QLocale>
 #include <QPushButton>
+#include <QSplitter>
 #include <QStringList>
 #include <QTableWidget>
 #include <QTableWidgetItem>
@@ -31,6 +33,7 @@
 #include "Core/MinusReplay/ReplayManager.h"
 #include "Core/System.h"
 
+#include "DolphinQt/MinusReplayMoments.h"
 #include "DolphinQt/QtUtils/NonDefaultQPushButton.h"
 #include "DolphinQt/Settings.h"
 
@@ -89,7 +92,7 @@ QString GetLength(const MinusReplay::Summary& replay)
 MinusReplaysWindow::MinusReplaysWindow(QWidget* parent) : QDialog(parent)
 {
   setWindowTitle(tr("Brawl Minus Replays"));
-  resize(860, 480);
+  resize(940, 760);
 
   m_table = new QTableWidget;
   m_table->setColumnCount(COLUMN_COUNT);
@@ -104,6 +107,12 @@ MinusReplaysWindow::MinusReplaysWindow(QWidget* parent) : QDialog(parent)
   m_table->verticalHeader()->hide();
   m_table->horizontalHeader()->setHighlightSections(false);
   m_table->horizontalHeader()->setSectionResizeMode(COLUMN_PLAYERS, QHeaderView::Stretch);
+
+  m_filter = new QLineEdit;
+  m_filter->setPlaceholderText(tr("Find by character, player or stage"));
+  m_filter->setClearButtonEnabled(true);
+
+  m_moments = new MinusReplayMoments;
 
   m_status = new QLabel;
   m_status->setWordWrap(true);
@@ -120,10 +129,23 @@ MinusReplaysWindow::MinusReplaysWindow(QWidget* parent) : QDialog(parent)
   button_layout->addWidget(m_play_button);
 
   auto* const layout = new QVBoxLayout{this};
-  layout->addWidget(m_table);
+  auto* const list = new QWidget;
+  auto* const list_layout = new QVBoxLayout{list};
+  list_layout->setContentsMargins(0, 0, 0, 0);
+  list_layout->addWidget(m_filter);
+  list_layout->addWidget(m_table);
+  auto* const splitter = new QSplitter{Qt::Vertical};
+  splitter->setChildrenCollapsible(false);
+  splitter->addWidget(list);
+  splitter->addWidget(m_moments);
+  splitter->setStretchFactor(0, 2);
+  splitter->setStretchFactor(1, 3);
+  layout->addWidget(splitter, 1);
   layout->addLayout(button_layout);
 
-  connect(m_table, &QTableWidget::itemSelectionChanged, this, &MinusReplaysWindow::UpdateButtons);
+  connect(m_table, &QTableWidget::itemSelectionChanged, this,
+          &MinusReplaysWindow::OnSelectionChanged);
+  connect(m_filter, &QLineEdit::textChanged, this, &MinusReplaysWindow::UpdateFilter);
   connect(m_table, &QTableWidget::itemDoubleClicked, this, &MinusReplaysWindow::PlaySelected);
   connect(m_play_button, &QPushButton::clicked, this, &MinusReplaysWindow::PlaySelected);
   connect(m_reload_button, &QPushButton::clicked, this, &MinusReplaysWindow::Reload);
@@ -170,6 +192,8 @@ void MinusReplaysWindow::Reload()
   // Newest first.
   std::ranges::stable_sort(replays, [](const auto& a, const auto& b) { return a.first > b.first; });
 
+  // Show the moments once, for the replay that ends up selected.
+  m_is_reloading = true;
   m_table->clearContents();
   m_table->setRowCount(static_cast<int>(replays.size()));
   int selected_row = 0;
@@ -221,12 +245,45 @@ void MinusReplaysWindow::Reload()
     m_status->setText(m_status->text() + QLatin1Char{' '} +
                       tr("Files that could not be read: %1").arg(unreadable_count));
   }
-  UpdateButtons();
+  m_is_reloading = false;
+  // This also shows the moments.
+  UpdateFilter();
 }
 
-void MinusReplaysWindow::UpdateButtons()
+void MinusReplaysWindow::UpdateFilter()
 {
-  m_play_button->setEnabled(!GetSelectedPath().isEmpty());
+  const QStringList words = m_filter->text().split(QLatin1Char{' '}, Qt::SkipEmptyParts);
+  int first_row = -1;
+  for (int row = 0; row < m_table->rowCount(); ++row)
+  {
+    const QString text = m_table->item(row, COLUMN_PLAYERS)->text() + QLatin1Char{' '} +
+                         m_table->item(row, COLUMN_STAGE)->text();
+    const bool is_shown = std::ranges::all_of(
+        words, [&text](const QString& word) { return text.contains(word, Qt::CaseInsensitive); });
+    m_table->setRowHidden(row, !is_shown);
+    if (is_shown && first_row == -1)
+      first_row = row;
+  }
+
+  const int current_row = m_table->currentRow();
+  if (first_row == -1)
+    m_table->clearSelection();
+  else if (current_row == -1 || m_table->isRowHidden(current_row) || GetSelectedPath().isEmpty())
+    m_table->selectRow(first_row);
+  OnSelectionChanged();
+}
+
+void MinusReplaysWindow::OnSelectionChanged()
+{
+  if (m_is_reloading)
+    return;
+  const QString path = GetSelectedPath();
+  m_play_button->setEnabled(!path.isEmpty());
+  if (path != m_moments_path || path.isEmpty())
+  {
+    m_moments_path = path;
+    m_moments->SetReplay(path);
+  }
 }
 
 QString MinusReplaysWindow::GetSelectedPath() const

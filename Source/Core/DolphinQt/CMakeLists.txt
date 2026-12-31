@@ -313,6 +313,8 @@ add_executable(project-plus-dolphin
   ProjectPlus/UpdateDialog.h
   MenuBar.cpp
   MenuBar.h
+  MinusReplayMoments.cpp
+  MinusReplayMoments.h
   MinusReplaysWindow.cpp
   MinusReplaysWindow.h
   NetPlay/ChunkedProgressDialog.cpp

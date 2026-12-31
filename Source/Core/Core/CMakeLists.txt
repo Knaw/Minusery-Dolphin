@@ -502,6 +502,8 @@ add_library(core
   MinusReplay/ReplayFile.h
   MinusReplay/ReplayManager.cpp
   MinusReplay/ReplayManager.h
+  MinusReplay/ReplayMoments.cpp
+  MinusReplay/ReplayMoments.h
   Movie.cpp
   Movie.h
   NetPlayClient.cpp

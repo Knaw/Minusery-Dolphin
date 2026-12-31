@@ -4,12 +4,15 @@
 #pragma once
 
 #include <QDialog>
+#include <QString>
 
+class MinusReplayMoments;
 class QLabel;
+class QLineEdit;
 class QPushButton;
 class QTableWidget;
 
-// The list of recorded Brawl Minus matches.
+// The list of recorded Brawl Minus matches, and the best moments of the selected one.
 class MinusReplaysWindow final : public QDialog
 {
   Q_OBJECT
@@ -26,12 +29,17 @@ protected:
 private:
   void Reload();
   void PrepareGraphics();
-  void UpdateButtons();
+  void UpdateFilter();
+  void OnSelectionChanged();
   QString GetSelectedPath() const;
   void PlaySelected();
   void OpenFolder();
 
   QTableWidget* m_table;
+  QLineEdit* m_filter;
+  MinusReplayMoments* m_moments;
+  QString m_moments_path;
+  bool m_is_reloading = false;
   QLabel* m_status;
   QPushButton* m_play_button;
   QPushButton* m_reload_button;
