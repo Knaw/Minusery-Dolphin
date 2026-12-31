@@ -12,6 +12,7 @@
 #include <gtest/gtest.h>
 
 #include "Common/CommonTypes.h"
+#include "Common/Config/Config.h"
 #include "Common/FileSearch.h"
 #include "Common/FileUtil.h"
 #include "Common/IOFile.h"
@@ -636,6 +637,56 @@ TEST_F(MinusReplayHookTest, StartImmediately)
   EXPECT_TRUE(IsStartingPlayback());
   MinusReplay::Shutdown();
   EXPECT_FALSE(IsStartingPlayback());
+}
+
+TEST_F(MinusReplayHookTest, ShowInputs)
+{
+  {
+    Writer writer(m_path, MakeGameStart(), {}, "2026-12-30T11:22:33Z");
+    for (u32 i = 0; i < 10; ++i)
+    {
+      Frame frame = MakeFrame(i);
+      frame.port_mask = 1;
+      frame.controllers[0].buttons = static_cast<u16>(i);
+      // A CPU's controller doesn't do anything in the match, even if someone uses it.
+      frame.controllers[2].buttons = 1;
+      writer.WriteFrame(frame);
+    }
+    ASSERT_TRUE(writer.Finish(EndMethod::Game));
+  }
+  MinusReplay::Shutdown();
+  ASSERT_FALSE(QueuePlayback(m_path).has_value());
+  MinusReplay::Init();
+  PowerOn();
+  HookBootSequence(m_guard);
+  m_system.GetPPCState().gpr[3] = SEQUENCE;
+  HookReplaySequence(m_guard);
+  StartMatch(0);
+  // Nothing while the game is still hidden.
+  Step(0);
+  EXPECT_TRUE(GetPlaybackInputs().empty());
+  Step(0);
+  for (u16 i = 2; i < 10; ++i)
+  {
+    Step(0);
+    const std::vector<PlayerInputs> inputs = GetPlaybackInputs();
+    ASSERT_EQ(inputs.size(), 1u);
+    EXPECT_EQ(inputs[0], (PlayerInputs{0, 0, 2, {i, 1, -2, 3, -4, 5, 200}}));
+  }
+
+  Config::Init();
+  Config::SetCurrent(SHOW_REPLAY_INPUT_PLAYERS, 0xEu);
+  EXPECT_TRUE(GetPlaybackInputs().empty());
+  Config::SetCurrent(SHOW_REPLAY_INPUT_PLAYERS, 0x1u);
+  EXPECT_EQ(GetPlaybackInputs().size(), 1u);
+  Config::SetCurrent(SHOW_REPLAY_INPUTS, false);
+  EXPECT_TRUE(GetPlaybackInputs().empty());
+  Config::SetCurrent(SHOW_REPLAY_INPUTS, true);
+  Config::SetCurrent(SHOW_REPLAY_INPUT_PLAYERS, 0xFu);
+  EXPECT_EQ(GetPlaybackInputs().size(), 1u);
+  Config::Shutdown();
+  MinusReplay::Shutdown();
+  EXPECT_TRUE(GetPlaybackInputs().empty());
 }
 
 TEST_F(MinusReplayHookTest, FirstVersion)

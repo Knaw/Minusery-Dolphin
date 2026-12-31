@@ -8,6 +8,7 @@
 #include <vector>
 
 #include <QAbstractItemView>
+#include <QCheckBox>
 #include <QDateTime>
 #include <QDesktopServices>
 #include <QDir>
@@ -33,6 +34,7 @@
 #include "Core/MinusReplay/ReplayManager.h"
 #include "Core/System.h"
 
+#include "DolphinQt/Config/ConfigControls/ConfigBool.h"
 #include "DolphinQt/MinusReplayMoments.h"
 #include "DolphinQt/QtUtils/NonDefaultQPushButton.h"
 #include "DolphinQt/Settings.h"
@@ -122,6 +124,29 @@ MinusReplaysWindow::MinusReplaysWindow(QWidget* parent) : QDialog(parent)
   m_reload_button = new NonDefaultQPushButton(tr("Refresh"));
   auto* const folder_button = new NonDefaultQPushButton(tr("Open Folder"));
 
+  auto* const show_inputs = new ConfigBool(tr("Show Inputs"), MinusReplay::SHOW_REPLAY_INPUTS);
+  show_inputs->SetDescription(
+      tr("Shows each player's GameCube controller over the replay, with the sticks and buttons as "
+         "they were used in the match.<br><br>There's nothing to show for CPU players, Wii Remotes "
+         "and Classic Controllers."));
+  auto* const input_layout = new QHBoxLayout;
+  input_layout->addWidget(show_inputs);
+  for (int player = 0; player < static_cast<int>(MinusReplay::PORT_COUNT); ++player)
+  {
+    auto* const box = new QCheckBox(tr("P%1").arg(player + 1));
+    const u32 bit = 1u << player;
+    box->setChecked((Config::Get(MinusReplay::SHOW_REPLAY_INPUT_PLAYERS) & bit) != 0);
+    box->setEnabled(show_inputs->isChecked());
+    input_layout->addWidget(box);
+    connect(show_inputs, &QCheckBox::toggled, box, &QWidget::setEnabled);
+    connect(box, &QCheckBox::toggled, this, [bit](bool is_shown) {
+      const u32 players = Config::Get(MinusReplay::SHOW_REPLAY_INPUT_PLAYERS);
+      Config::SetBaseOrCurrent(MinusReplay::SHOW_REPLAY_INPUT_PLAYERS,
+                               is_shown ? players | bit : players & ~bit);
+    });
+  }
+  input_layout->addStretch(1);
+
   auto* const button_layout = new QHBoxLayout;
   button_layout->addWidget(m_status, 1);
   button_layout->addWidget(folder_button);
@@ -141,6 +166,7 @@ MinusReplaysWindow::MinusReplaysWindow(QWidget* parent) : QDialog(parent)
   splitter->setStretchFactor(0, 2);
   splitter->setStretchFactor(1, 3);
   layout->addWidget(splitter, 1);
+  layout->addLayout(input_layout);
   layout->addLayout(button_layout);
 
   connect(m_table, &QTableWidget::itemSelectionChanged, this,

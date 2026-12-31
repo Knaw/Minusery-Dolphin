@@ -117,6 +117,8 @@ add_library(videocommon
   LightingShaderGen.h
   LookUpTables.h
   NativeVertexFormat.h
+  MinusReplayInputs.cpp
+  MinusReplayInputs.h
   NetPlayChatUI.cpp
   NetPlayChatUI.h
   NetPlayGolfUI.cpp

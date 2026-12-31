@@ -23,6 +23,7 @@
 #include "VideoCommon/AbstractShader.h"
 #include "VideoCommon/AbstractStagingTexture.h"
 #include "VideoCommon/FramebufferShaderGen.h"
+#include "VideoCommon/MinusReplayInputs.h"
 #include "VideoCommon/NetPlayChatUI.h"
 #include "VideoCommon/NetPlayGolfUI.h"
 #include "VideoCommon/OnScreenDisplay.h"
@@ -438,6 +439,7 @@ void OnScreenUI::Finalize()
 
   auto& perf_metrics = Core::System::GetInstance().GetPerfMetrics();
   perf_metrics.DrawImGuiStats(m_backbuffer_scale);
+  DrawMinusReplayInputs(g_presenter->GetTargetRectangle());
   DrawDebugText();
   OSD::DrawMessages();
   DrawChallengesAndLeaderboards();

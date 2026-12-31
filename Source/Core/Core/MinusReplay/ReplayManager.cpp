@@ -35,6 +35,10 @@
 namespace MinusReplay
 {
 const Config::Info<bool> RECORD_REPLAYS{{Config::System::Main, "MinusHax", "RecordReplays"}, true};
+const Config::Info<bool> SHOW_REPLAY_INPUTS{{Config::System::Main, "MinusHax", "ShowReplayInputs"},
+                                            true};
+const Config::Info<u32> SHOW_REPLAY_INPUT_PLAYERS{
+    {Config::System::Main, "MinusHax", "ShowReplayInputPlayers"}, 0xF};
 // For finding out why a replay goes out of sync. See ReplayDebug.
 const Config::Info<int> REPLAY_DEBUG{{Config::System::Main, "MinusHax", "ReplayDebug"}, 0};
 
@@ -744,11 +748,13 @@ void Recorder::Finish(const Memory* memory, EndMethod end_method)
 class Player
 {
 public:
-  explicit Player(Replay replay) : m_replay(std::move(replay)) {}
+  explicit Player(Replay replay);
 
   bool IsMatchRunning() const { return m_phase == Phase::Match; }
   bool IsLive() const { return m_is_live; }
   std::optional<u32> GetFrame() const { return m_frame; }
+  // What the players do on the current frame. Empty before and after the match.
+  std::vector<PlayerInputs> GetInputs() const;
   // Presses the buttons of the replay in a live match.
   void WriteLiveInput(Memory& memory, u32 frame) const;
 
@@ -779,6 +785,8 @@ private:
   void WriteFrameMemory(Memory& memory, const std::vector<MemoryBlock>& blocks);
 
   Replay m_replay;
+  // The players whose controllers can be shown.
+  std::vector<PlayerInputs> m_input_players;
   Phase m_phase = Phase::Boot;
   std::optional<std::pair<u32, std::array<u8, RULES_SIZE>>> m_original_rules;
   bool m_received_input = false;
@@ -796,6 +804,32 @@ private:
   std::optional<std::array<u32, FRAME_COUNTER_TOTALS.size()>> m_counter_offsets;
   int m_frames_after_end = 0;
 };
+
+Player::Player(Replay replay) : m_replay(std::move(replay))
+{
+  const std::vector<PlayerInfo> players = m_replay.start.GetPlayers();
+  for (size_t i = 0; i < players.size(); ++i)
+  {
+    const u8 port = players[i].index;
+    // Wii Remotes and Classic Controllers aren't recorded here, so they never do anything.
+    const bool has_controller = port < PORT_COUNT && !players[i].is_cpu &&
+                                std::ranges::any_of(m_replay.frames, [port](const Frame& frame) {
+                                  return frame.controllers[port] != ControllerInput{};
+                                });
+    if (has_controller)
+      m_input_players.push_back({port, static_cast<u8>(i), static_cast<u8>(players.size()), {}});
+  }
+}
+
+std::vector<PlayerInputs> Player::GetInputs() const
+{
+  if (m_phase != Phase::Match || !m_frame)
+    return {};
+  std::vector<PlayerInputs> result = m_input_players;
+  for (PlayerInputs& inputs : result)
+    inputs.controller = m_replay.frames[*m_frame].controllers[inputs.player];
+  return result;
+}
 
 void Player::OnStartupScreen(Memory& memory, u32 scene)
 {
@@ -1298,6 +1332,7 @@ constexpr u32 FIRST_VISIBLE_FRAME = 2;
 std::mutex s_mutex;
 std::optional<Replay> s_queued_replay;
 std::function<void()> s_playback_ended_callback;
+std::vector<PlayerInputs> s_playback_inputs;
 
 void EndPlayback()
 {
@@ -1352,9 +1387,23 @@ bool IsStartingPlayback()
          std::chrono::steady_clock::now().time_since_epoch().count() < deadline;
 }
 
+std::vector<PlayerInputs> GetPlaybackInputs()
+{
+  if (!Config::Get(SHOW_REPLAY_INPUTS) || IsStartingPlayback())
+    return {};
+  const u32 shown_players = Config::Get(SHOW_REPLAY_INPUT_PLAYERS);
+  std::lock_guard lock{s_mutex};
+  std::vector<PlayerInputs> inputs = s_playback_inputs;
+  std::erase_if(inputs, [shown_players](const PlayerInputs& player) {
+    return ((shown_players >> player.player) & 1) == 0;
+  });
+  return inputs;
+}
+
 void Init()
 {
   std::lock_guard lock{s_mutex};
+  s_playback_inputs.clear();
   s_player.reset();
   s_start_deadline = 0;
   if (s_queued_replay && !NetPlay::IsNetPlayRunning())
@@ -1378,6 +1427,8 @@ void Shutdown()
   s_recorder.Finish(nullptr, EndMethod::Interrupted);
   s_player.reset();
   s_start_deadline = 0;
+  std::lock_guard lock{s_mutex};
+  s_playback_inputs.clear();
 }
 
 void HookStartupScreen(const Core::CPUThreadGuard& guard)
@@ -1466,6 +1517,12 @@ void HookInput(const Core::CPUThreadGuard& guard)
       NOTICE_LOG_FMT(CORE, "Replay: showing the match");
     if (s_debug)
       s_debug->OnFrame(memory, *frame, seed);
+  }
+  if (is_playing)
+  {
+    std::vector<PlayerInputs> inputs = s_player->GetInputs();
+    std::lock_guard lock{s_mutex};
+    s_playback_inputs = std::move(inputs);
   }
   if (is_over)
     EndPlayback();

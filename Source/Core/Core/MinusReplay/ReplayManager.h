@@ -7,6 +7,7 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "Common/CommonTypes.h"
 #include "Common/Config/Config.h"
@@ -32,6 +33,10 @@ class CPUThreadGuard;
 namespace MinusReplay
 {
 extern const Config::Info<bool> RECORD_REPLAYS;
+// Whether to show the players' inputs over a replay, and for which players. The lowest bit is the
+// first player.
+extern const Config::Info<bool> SHOW_REPLAY_INPUTS;
+extern const Config::Info<u32> SHOW_REPLAY_INPUT_PLAYERS;
 
 std::string GetReplayDirectory();
 // The program that starts Brawl Minus. Empty if there is none.
@@ -48,6 +53,21 @@ void SetPlaybackEndedCallback(std::function<void()> callback);
 // as fast as it can, with a black screen and without sound, because there's nothing to see but the
 // game starting up. Can be called from any thread.
 bool IsStartingPlayback();
+
+struct PlayerInputs
+{
+  u8 player = 0;
+  // Which of the fighters this is, counted from the left of the screen, and how many there are.
+  // This includes the CPUs.
+  u8 place = 0;
+  u8 place_count = 0;
+  ControllerInput controller;
+
+  bool operator==(const PlayerInputs&) const = default;
+};
+// What to show of the frame that's being played. Only has human players who used a GameCube
+// controller. Empty if no replay is being shown. Can be called from any thread.
+std::vector<PlayerInputs> GetPlaybackInputs();
 
 // The start and end of an emulation session.
 void Init();
