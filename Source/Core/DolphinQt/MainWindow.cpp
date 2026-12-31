@@ -1212,6 +1212,60 @@ void MainWindow::StartGame(const std::vector<std::string>& paths,
       paths, boot_session_data ? std::move(*boot_session_data) : BootSessionData()));
 }
 
+bool MainWindow::ShowLaunchProblem(MinusHax::LaunchProblem problem)
+{
+  const auto native_path = [](const std::string& path) {
+    return QDir::toNativeSeparators(QString::fromStdString(path));
+  };
+  const QString game_path = native_path(Config::Get(Config::MAIN_DEFAULT_ISO));
+  const QString sd_path = native_path(File::GetUserPath(F_WIISDCARDIMAGE_IDX));
+
+  QString text;
+  SettingsWindowPaneIndex pane = SettingsWindowPaneIndex::Paths;
+  switch (problem)
+  {
+  case MinusHax::LaunchProblem::NoGame:
+    text = tr("Choose your Super Smash Bros. Brawl disc image as the Default ISO.");
+    break;
+  case MinusHax::LaunchProblem::GameNotFound:
+    text = tr("The Default ISO was not found:\n%1\n\nChoose it again.").arg(game_path);
+    break;
+  case MinusHax::LaunchProblem::GameNotReadable:
+    text = tr("The Default ISO can't be read:\n%1").arg(game_path);
+#ifdef __APPLE__
+    text += QStringLiteral("\n\n") +
+            tr("macOS may be blocking it. Move it out of the Desktop, Documents or Downloads "
+               "folder, then choose it again.");
+#endif
+    break;
+  case MinusHax::LaunchProblem::SDCardOff:
+    pane = SettingsWindowPaneIndex::Wii;
+    text = tr("Turn on Insert SD Card. Brawl Minus is on the virtual SD card.");
+    break;
+  case MinusHax::LaunchProblem::SDImageMissing:
+    pane = SettingsWindowPaneIndex::Wii;
+    text = tr("There is no virtual SD card:\n%1\n\nCopy sd.raw from Brawl Minus to this place, or "
+              "change the SD Card Path.")
+               .arg(sd_path);
+    break;
+  case MinusHax::LaunchProblem::SDImageIncomplete:
+    pane = SettingsWindowPaneIndex::Wii;
+    text = tr("Brawl Minus is not on the virtual SD card:\n%1\n\nReplace it with sd.raw from Brawl "
+              "Minus, or change the SD Card Path. If the Brawl Minus files are in the SD Sync "
+              "Folder, you can use Pack SD Card Now instead.")
+               .arg(sd_path);
+    break;
+  }
+
+  text += QStringLiteral("\n\n") + tr("Open the settings now? If you choose No, Brawl Minus starts "
+                                       "anyway, but probably only shows a black screen.");
+  if (ModalMessageBox::question(this, tr("Brawl Minus isn't ready"), text) != QMessageBox::Yes)
+    return true;
+  ShowSettingsWindow();
+  m_settings_window->SelectPane(pane);
+  return false;
+}
+
 void MainWindow::StartGame(std::unique_ptr<BootParameters>&& parameters)
 {
   if (parameters && std::holds_alternative<BootParameters::Disc>(parameters->parameters))
@@ -1247,6 +1301,14 @@ void MainWindow::StartGame(std::unique_ptr<BootParameters>&& parameters)
                                  QMessageBox::Ok);
       }
     }
+  }
+
+  if (parameters && std::holds_alternative<BootParameters::Executable>(parameters->parameters) &&
+      MinusHax::IsLauncher(std::get<BootParameters::Executable>(parameters->parameters).path))
+  {
+    const auto problem = MinusHax::FindLaunchProblem();
+    if (problem && !ShowLaunchProblem(*problem))
+      return;
   }
 
   // If we're running, only start a new game once we've stopped the last.

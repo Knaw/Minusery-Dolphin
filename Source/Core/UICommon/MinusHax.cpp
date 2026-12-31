@@ -4,6 +4,7 @@
 #include "UICommon/MinusHax.h"
 
 #include <algorithm>
+#include <filesystem>
 #include <iterator>
 
 #include "Common/Align.h"
@@ -13,6 +14,11 @@
 #include "Common/Logging/Log.h"
 #include "Common/StringUtil.h"
 #include "Common/Swap.h"
+
+#include "Core/Config/MainSettings.h"
+
+#include "DiscIO/Volume.h"
+#include "DiscIO/VolumeDisc.h"
 
 namespace MinusHax
 {
@@ -410,6 +416,35 @@ std::optional<CodeFile> LoadFixes(const std::string& bundled_folder)
   if (!File::ReadFileToString(bundled_folder + "GCT/Fixes.txt", text))
     return std::nullopt;
   return CodeFile::Parse(std::move(text));
+}
+
+std::optional<LaunchProblem> FindLaunchProblem()
+{
+  const std::string game_path = Config::Get(Config::MAIN_DEFAULT_ISO);
+  if (game_path.empty())
+    return LaunchProblem::NoGame;
+  if (!File::Exists(game_path))
+    return LaunchProblem::GameNotFound;
+  if (!DiscIO::CreateDisc(game_path))
+    return LaunchProblem::GameNotReadable;
+
+  if (!Config::Get(Config::MAIN_WII_SD_CARD))
+    return LaunchProblem::SDCardOff;
+  // In this case, the SD card is made from the folder when the game starts.
+  if (Config::Get(Config::MAIN_WII_SD_CARD_ENABLE_FOLDER_SYNC) && File::Exists(GetGCTPath()))
+    return std::nullopt;
+  if (!File::Exists(File::GetUserPath(F_WIISDCARDIMAGE_IDX)))
+    return LaunchProblem::SDImageMissing;
+  if (!Common::SDImageHasFile(SD_GCT_PATH))
+    return LaunchProblem::SDImageIncomplete;
+  return std::nullopt;
+}
+
+bool IsLauncher(std::string_view path)
+{
+  std::error_code error;
+  const auto folder = StringToPath(File::GetUserPath(D_LAUNCHERS_IDX));
+  return std::filesystem::equivalent(StringToPath(path).parent_path(), folder, error);
 }
 
 PackageResult Package(const std::string& gct, std::span<const SourceFile> source_files)

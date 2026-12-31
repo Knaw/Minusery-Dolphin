@@ -8,8 +8,10 @@
 #include <vector>
 
 #include "Common/CommonTypes.h"
+#include "Common/Config/Config.h"
 #include "Common/FatFsUtil.h"
 #include "Common/FileUtil.h"
+#include "Core/Config/MainSettings.h"
 #include "UICommon/MinusHax.h"
 #include "UICommon/MinusMatchSettings.h"
 #include "UICommon/UICommon.h"
@@ -348,8 +350,11 @@ TEST(MinusHax, PackageReplacesOnlyItsFiles)
   };
   EXPECT_EQ(package(), MinusHax::PackageResult::SDImageMissing);
 
+  EXPECT_FALSE(Common::SDImageHasFile("Minusery/RSBE01.GCT"));
   const auto not_cancelled = [] { return false; };
   ASSERT_TRUE(Common::SyncSDFolderToSDImage(not_cancelled, false));
+  EXPECT_TRUE(Common::SDImageHasFile("Minusery/RSBE01.GCT"));
+  EXPECT_FALSE(Common::SDImageHasFile("Minusery/missing.bin"));
 
   // Only on the SD card from here on, like a stage that was made in the game.
   ASSERT_TRUE(File::Delete(other_path));
@@ -477,4 +482,30 @@ TEST(MinusHax, ApplyFixes)
 
   EXPECT_TRUE(MinusHax::LoadFixes(GetRealBundledFolder()));
   EXPECT_FALSE(MinusHax::LoadFixes("does not exist/"));
+}
+
+TEST(MinusHax, FindsLaunchProblems)
+{
+  const std::string user_dir = File::CreateTempDir();
+  ASSERT_FALSE(user_dir.empty());
+  UICommon::SetUserDirectory(user_dir);
+  Config::Init();
+  using MinusHax::LaunchProblem;
+
+  EXPECT_EQ(MinusHax::FindLaunchProblem(), LaunchProblem::NoGame);
+  Config::SetCurrent(Config::MAIN_DEFAULT_ISO, "C:/Brawl.iso");
+  EXPECT_EQ(MinusHax::FindLaunchProblem(), LaunchProblem::GameNotFound);
+  const std::string iso = user_dir + "/Brawl.iso";
+  ASSERT_TRUE(File::WriteStringToFile(iso, "Not a game"));
+  Config::SetCurrent(Config::MAIN_DEFAULT_ISO, iso);
+  EXPECT_EQ(MinusHax::FindLaunchProblem(), LaunchProblem::GameNotReadable);
+
+  const std::string launchers = File::GetUserPath(D_LAUNCHERS_IDX);
+  ASSERT_TRUE(File::CreateFullPath(launchers));
+  EXPECT_TRUE(MinusHax::IsLauncher(launchers + "Minus Launcher.dol"));
+  EXPECT_FALSE(MinusHax::IsLauncher(user_dir + "/other.dol"));
+  EXPECT_FALSE(MinusHax::IsLauncher("/does not exist/other.dol"));
+
+  Config::Shutdown();
+  File::DeleteDirRecursively(user_dir);
 }

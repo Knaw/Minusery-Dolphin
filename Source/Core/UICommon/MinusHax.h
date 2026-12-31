@@ -114,6 +114,22 @@ struct SourceFile
   std::string text;
 };
 
+// What keeps the Brawl Minus launcher from starting the game. It doesn't say so itself, it only shows
+// a black screen.
+enum class LaunchProblem
+{
+  NoGame,
+  GameNotFound,
+  GameNotReadable,
+  SDCardOff,
+  SDImageMissing,
+  // Dolphin makes an empty SD card if there is none.
+  SDImageIncomplete,
+};
+std::optional<LaunchProblem> FindLaunchProblem();
+// Whether this is one of the launchers in the Launcher folder.
+bool IsLauncher(std::string_view path);
+
 enum class PackageResult
 {
   Success,

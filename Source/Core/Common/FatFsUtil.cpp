@@ -940,6 +940,27 @@ bool WriteFilesToSDImage(const std::vector<SDImageFile>& files)
   return true;
 }
 
+bool SDImageHasFile(const std::string& path)
+{
+  std::lock_guard lk(s_fatfs_mutex);
+  SDCardFatFsCallbacks callbacks;
+  s_callbacks = &callbacks;
+  Common::ScopeGuard callbacks_guard{[] { s_callbacks = nullptr; }};
+
+  File::IOFile image;
+  callbacks.m_image = &image;
+  if (!image.Open(File::GetUserPath(F_WIISDCARDIMAGE_IDX), "rb"))
+    return false;
+
+  FATFS fs{};
+  if (f_mount(&fs, "", 0) != FR_OK)
+    return false;
+  Common::ScopeGuard unmount_guard{[] { f_unmount(""); }};
+
+  FILINFO info{};
+  return f_stat(path.c_str(), &info) == FR_OK;
+}
+
 void RunInFatFsContext(FatFsCallbacks& callbacks, const std::function<void()>& function)
 {
   std::lock_guard lk(s_fatfs_mutex);

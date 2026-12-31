@@ -30,6 +30,9 @@ struct SDImageFile
 // is read back before it replaces the old version.
 bool WriteFilesToSDImage(const std::vector<SDImageFile>& files);
 
+// Whether the SD image can be read and has this file. Uses forward slashes, like above.
+bool SDImageHasFile(const std::string& path);
+
 class FatFsCallbacks
 {
 public:

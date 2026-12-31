@@ -17,6 +17,7 @@
 
 #include "Core/Boot/Boot.h"
 #include "DolphinQt/FIFO/FIFOPlayerWindow.h"
+#include "UICommon/MinusHax.h"
 
 class QMenu;
 class QStackedWidget;
@@ -166,6 +167,8 @@ private:
   void StartGame(const std::vector<std::string>& paths,
                  std::unique_ptr<BootSessionData> boot_session_data = nullptr);
   void StartGame(std::unique_ptr<BootParameters>&& parameters);
+  // Returns whether to start the game anyway.
+  bool ShowLaunchProblem(MinusHax::LaunchProblem problem);
   void ShowRenderWidget();
   void HideRenderWidget(bool reinit = true, bool is_exit = false);
 
