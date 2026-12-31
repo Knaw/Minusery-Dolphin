@@ -39,25 +39,29 @@ enum Button : u16
 
 // The size of the drawing, in its own units. There's no controller around the buttons, only the
 // parts that move, so that they can be large and hide little of the game.
-constexpr float WIDTH = 100;
-constexpr float HEIGHT = 56;
-// As a part of the height of the game's picture. With more than two fighters, the controllers are
-// closer to the action, so they're smaller.
-constexpr float PICTURE_WIDTH = 0.29f;
-constexpr float PICTURE_WIDTH_CROWDED = 0.25f;
-// Smaller than this many pixels it's hard to read, so in a small window it takes a larger part of
-// the picture, but never more than there's room for (as a part of the picture's width).
-constexpr float MIN_WIDTH = 180;
-constexpr float ROOM = 0.26f;
-constexpr float ROOM_CROWDED = 0.225f;
+constexpr ImVec2 WIDE_SIZE{100, 56};
+// With the sticks above the buttons.
+constexpr ImVec2 TALL_SIZE{50, 80};
 
 // Where the game shows the players' damage, as parts of the picture's width and height.
-constexpr float DAMAGE_CENTER = 0.52f;
-constexpr float DAMAGE_DISTANCE = 0.24f;
-constexpr float DAMAGE_WIDTH = 0.152f;
-constexpr float DAMAGE_TOP = 0.778f;
 constexpr float DAMAGE_BOTTOM = 0.947f;
-constexpr float DAMAGE_GAP = 0.012f;
+
+// With two fighters, there's room for the wide drawing on the outer sides of their damage.
+constexpr std::array<float, 2> OUTER_SIDES{0.312f, 0.728f};
+// As a part of the picture's height.
+constexpr float WIDE_WIDTH = 0.29f;
+// Smaller than this many pixels it's hard to read, so in a small window it takes a larger part of
+// the picture, but never more than there's room for (as a part of the picture's width).
+constexpr float MIN_WIDE_WIDTH = 180;
+constexpr float WIDE_ROOM = 0.26f;
+
+// With more, everyone has the tall drawing in the gap on the right of their damage. These are the
+// centers of the gaps. The last fighter of four is closer to the others.
+constexpr std::array<float, 3> GAPS_OF_THREE{0.400f, 0.628f, 0.857f};
+constexpr std::array<float, 4> GAPS_OF_FOUR{0.286f, 0.514f, 0.736f, 0.954f};
+// As a part of the picture's width. The smallest gap is 0.079.
+constexpr float TALL_WIDTH = 0.0695f;
+constexpr float TALL_BOTTOM = 0.957f;
 
 // The game's sticks don't get further than this.
 constexpr float MAX_STICK = 102;
@@ -134,22 +138,6 @@ private:
   }();
 };
 
-// Where to put the controller of a player, without covering anyone's damage. The width and height
-// are those of the controller, and everything is a part of the size of the picture.
-ImVec2 GetPosition(u8 place, u8 place_count, float width, float height)
-{
-  const float distance = std::min(DAMAGE_DISTANCE, 0.96f / std::max<u8>(place_count, 1));
-  const float damage = DAMAGE_CENTER + (place - (place_count - 1) / 2.0f) * distance;
-  // In a match of two there's room on both sides, and that's out of the way of the fighters.
-  if (place_count <= 2)
-  {
-    const float left = place == 0 ? damage - DAMAGE_WIDTH / 2 - DAMAGE_GAP - width :
-                                    damage + DAMAGE_WIDTH / 2 + DAMAGE_GAP;
-    return {left, DAMAGE_BOTTOM - height};
-  }
-  return {damage - width / 2, DAMAGE_TOP - DAMAGE_GAP - height};
-}
-
 class ControllerDrawing
 {
 public:
@@ -158,42 +146,33 @@ public:
   {
   }
 
-  void Draw(const MinusReplay::PlayerInputs& player, const InputHistory& history)
+  void DrawWide(const MinusReplay::PlayerInputs& player, const InputHistory& history)
   {
-    const u16 buttons = player.controller.buttons;
-    const ImU32 player_color = PLAYER_COLORS[player.player % PLAYER_COLORS.size()];
-    // Drawn over the shape of a button that isn't pressed.
-    const auto draw_button = [&](u16 button, ImU32 color) {
-      if ((buttons & button) != 0)
-        DrawShape(color, WHITE);
-      else
-        DrawShape(FILL_COLOR, color, WithAlpha(color, history.GetGlow(button) * 0.45f));
-    };
-
-    DrawTrigger({3, 5}, {33, 5}, player.controller.trigger_l, (buttons & BUTTON_L) != 0);
-    DrawTrigger({97, 5}, {67, 5}, player.controller.trigger_r, (buttons & BUTTON_R) != 0);
-    DrawName({50, 5}, player_color, "P" + std::to_string(player.player + 1));
-
-    DrawDirections({36.5f, 49.5f}, buttons, history);
-
-    MakeCircle({38, 18.5f}, 2.4f);
-    draw_button(BUTTON_START, LINE_COLOR);
-    MakeCircle({80, 38.5f}, 7.5f);
-    draw_button(BUTTON_A, A_COLOR);
-    MakeCircle({68, 46.5f}, 4.6f);
-    draw_button(BUTTON_B, B_COLOR);
-    // These two go around the A button.
-    MakeArc({80, 38.5f}, 13.6f, 2.9f, -0.74f * PI, -0.44f * PI);
-    draw_button(BUTTON_Y, LINE_COLOR);
-    MakeArc({80, 38.5f}, 13.6f, 2.9f, -0.17f * PI, 0.13f * PI);
-    draw_button(BUTTON_X, LINE_COLOR);
-    MakePill({88.5f, 16}, {95, 19.8f}, 2.5f);
-    draw_button(BUTTON_Z, Z_COLOR);
-
-    // They can reach over their neighbors.
     const MinusReplay::ControllerInput& input = player.controller;
+    const ImU32 player_color = PLAYER_COLORS[player.player % PLAYER_COLORS.size()];
+    DrawTrigger({3, 5}, {33, 5}, input.trigger_l, (input.buttons & BUTTON_L) != 0);
+    DrawTrigger({97, 5}, {67, 5}, input.trigger_r, (input.buttons & BUTTON_R) != 0);
+    DrawName({50, 5}, 4.5f, player_color, "P" + std::to_string(player.player + 1));
+    DrawDirections({36.5f, 49.5f}, input.buttons, history);
+    DrawStart({38, 18.5f}, input.buttons, history);
+    DrawButtons({80, 38.5f}, {88.5f, 16}, input.buttons, history);
+    // They can reach over their neighbors.
     DrawStick({17, 33.5f}, 14.5f, 8.5f, player_color, {input.stick_x, input.stick_y});
     DrawStick({51, 36}, 10.5f, 6, C_STICK_COLOR, {input.c_stick_x, input.c_stick_y});
+  }
+
+  void DrawTall(const MinusReplay::PlayerInputs& player, const InputHistory& history)
+  {
+    const MinusReplay::ControllerInput& input = player.controller;
+    const ImU32 player_color = PLAYER_COLORS[player.player % PLAYER_COLORS.size()];
+    DrawTrigger({3.6f, 5}, {12, 5}, input.trigger_l, (input.buttons & BUTTON_L) != 0);
+    DrawTrigger({46.4f, 5}, {38, 5}, input.trigger_r, (input.buttons & BUTTON_R) != 0);
+    DrawName({25, 5}, 3.2f, player_color, "P" + std::to_string(player.player + 1));
+    DrawDirections({8, 55}, input.buttons, history);
+    DrawStart({37, 17.5f}, input.buttons, history);
+    DrawButtons({31, 66}, {40.5f, 48}, input.buttons, history);
+    DrawStick({17, 29}, 13, 7.8f, player_color, {input.stick_x, input.stick_y});
+    DrawStick({40.5f, 33}, 8, 4.8f, C_STICK_COLOR, {input.c_stick_x, input.c_stick_y});
   }
 
 private:
@@ -296,9 +275,36 @@ private:
     Outline(line_color, LINE_WIDTH);
   }
 
-  void DrawName(ImVec2 center, ImU32 color, const std::string& name)
+  void DrawButton(u16 button, ImU32 color, u16 buttons, const InputHistory& history)
   {
-    MakePill({center.x - 4.5f, center.y}, {center.x + 4.5f, center.y}, 4.4f);
+    if ((buttons & button) != 0)
+      DrawShape(color, WHITE);
+    else
+      DrawShape(FILL_COLOR, color, WithAlpha(color, history.GetGlow(button) * 0.45f));
+  }
+  void DrawStart(ImVec2 center, u16 buttons, const InputHistory& history)
+  {
+    MakeCircle(center, 2.4f);
+    DrawButton(BUTTON_START, LINE_COLOR, buttons, history);
+  }
+  // The others are around the A button, except for Z.
+  void DrawButtons(ImVec2 a, ImVec2 z, u16 buttons, const InputHistory& history)
+  {
+    MakeCircle(a, 7.5f);
+    DrawButton(BUTTON_A, A_COLOR, buttons, history);
+    MakeCircle({a.x - 12, a.y + 8}, 4.6f);
+    DrawButton(BUTTON_B, B_COLOR, buttons, history);
+    MakeArc(a, 13.6f, 2.9f, -0.74f * PI, -0.44f * PI);
+    DrawButton(BUTTON_Y, LINE_COLOR, buttons, history);
+    MakeArc(a, 13.6f, 2.9f, -0.17f * PI, 0.13f * PI);
+    DrawButton(BUTTON_X, LINE_COLOR, buttons, history);
+    MakePill(z, {z.x + 6.2f, z.y + 3.6f}, 2.5f);
+    DrawButton(BUTTON_Z, Z_COLOR, buttons, history);
+  }
+
+  void DrawName(ImVec2 center, float half_width, ImU32 color, const std::string& name)
+  {
+    MakePill({center.x - half_width, center.y}, {center.x + half_width, center.y}, 4.4f);
     DrawShape(color, color);
     ImFont* const font = ImGui::GetFont();
     const float font_size = std::round(8.5f * m_scale);
@@ -392,18 +398,34 @@ void DrawMinusReplayInputs(const MathUtil::Rectangle<int>& picture)
     InputHistory& history = s_histories[player.player % s_histories.size()];
     history.Update(player.controller.buttons, ImGui::GetTime());
 
-    const bool is_crowded = player.place_count > 2;
-    const float width = picture_height * (is_crowded ? PICTURE_WIDTH_CROWDED : PICTURE_WIDTH);
-    const float room = picture_width * (is_crowded ? ROOM_CROWDED : ROOM);
-    const float scale = std::min(std::max(width, MIN_WIDTH), room) / WIDTH;
-    const ImVec2 position =
-        GetPosition(player.place, player.place_count, WIDTH * scale / picture_width,
-                    HEIGHT * scale / picture_height);
+    const bool is_tall = player.place_count > 2;
+    const ImVec2 size = is_tall ? TALL_SIZE : WIDE_SIZE;
+    // The left side and the bottom, as parts of the picture.
+    float width, left, bottom;
+    if (is_tall)
+    {
+      width = TALL_WIDTH * picture_width;
+      left = (player.place_count == 3 ? GAPS_OF_THREE[player.place % 3] :
+                                        GAPS_OF_FOUR[player.place % 4]) -
+             TALL_WIDTH / 2;
+      bottom = TALL_BOTTOM;
+    }
+    else
+    {
+      width = std::min(std::max(WIDE_WIDTH * picture_height, MIN_WIDE_WIDTH),
+                       WIDE_ROOM * picture_width);
+      left = player.place == 0 ? OUTER_SIDES[0] - width / picture_width : OUTER_SIDES[1];
+      bottom = DAMAGE_BOTTOM;
+    }
+    const float scale = width / size.x;
     ControllerDrawing drawing{list,
-                              {std::round(picture.left + position.x * picture_width),
-                               std::round(picture.top + position.y * picture_height)},
+                              {std::round(picture.left + left * picture_width),
+                               std::round(picture.top + bottom * picture_height - size.y * scale)},
                               scale};
-    drawing.Draw(player, history);
+    if (is_tall)
+      drawing.DrawTall(player, history);
+    else
+      drawing.DrawWide(player, history);
   }
   list->Flags = old_flags;
 }
