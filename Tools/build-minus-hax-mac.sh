@@ -128,6 +128,10 @@ main() {
   echo
 
   say "Putting the app together"
+  # The Minus Hax tab installs these files.
+  git -C "$source" ls-files Data/Sys/MinusHax Data/Sys/NetplaySave | while read -r file; do
+    cmp "$source/$file" "$built/Contents/Resources/${file#Data/}" || exit 1
+  done >> "$LOG" 2>&1 || failed "Files for the Minus Hax tab are missing in the app."
   chmod -R u+w "$built"
   bash "$source/Tools/mac-codesign.sh" \
     -e "$source/Source/Core/DolphinQt/DolphinEmu.entitlements" - "$built" >> "$LOG" 2>&1 ||

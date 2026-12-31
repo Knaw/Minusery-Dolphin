@@ -30,6 +30,12 @@ find "$app" -type f | while read -r file; do
   fi
 done
 
+# The Minus Hax tab installs these files.
+git -C "$source_dir" ls-files Data/Sys/MinusHax Data/Sys/NetplaySave | while read -r file; do
+  cmp "$source_dir/$file" "$app/Contents/Resources/${file#Data/}"
+done
+echo "The files for the Minus Hax tab are in the app"
+
 # An ad-hoc signature. Apple silicon doesn't run programs without one.
 "$source_dir/Tools/mac-codesign.sh" -e "$source_dir/Source/Core/DolphinQt/DolphinEmu.entitlements" \
   - "$app"
