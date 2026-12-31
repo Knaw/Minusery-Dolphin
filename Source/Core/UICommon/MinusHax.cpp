@@ -154,18 +154,27 @@ bool WriteFileAtomically(const std::string& path, std::string_view contents)
   return false;
 }
 
+// A fresh copy of Brawl Minus only has the SD card image. The folder isn't used then, because packing
+// an SD card from a folder that isn't complete would replace a good one.
+bool UsesSDFolder()
+{
+  return File::Exists(GetGCTPath());
+}
+
 bool BackUpGCT()
 {
-  const std::string folder = File::GetUserPath(D_BACKUP_IDX) + "MinusHax/";
-  if (!File::CreateFullPath(folder))
+  const auto gct = ReadGCT();
+  if (!gct)
     return false;
 
+  const std::string folder = File::GetUserPath(D_BACKUP_IDX) + "MinusHax/";
   // The first backup is never overwritten, so there is always a way back to where things started.
   const std::string first_path = folder + "RSBE01 (first).GCT";
-  if (!File::Exists(first_path) && !File::CopyRegularFile(GetGCTPath(), first_path))
+  if (!File::Exists(first_path) && !SaveTextFile(first_path, *gct))
     return false;
-  return File::CopyRegularFile(GetGCTPath(), folder + "RSBE01 (previous).GCT");
+  return SaveTextFile(folder + "RSBE01 (previous).GCT", *gct);
 }
+
 bool InstallSourceFile(const std::string& bundled_path, const std::string& file_name)
 {
   std::string text;
@@ -175,7 +184,23 @@ bool InstallSourceFile(const std::string& bundled_path, const std::string& file_
   const std::string path = GetSourcePath(file_name);
   std::string old_text;
   if (!File::ReadFileToString(path, old_text))
-    return !File::Exists(path) && SaveTextFile(path, text);
+  {
+    if (File::Exists(path))
+      return false;
+    // The SD card can have one with settings from another computer.
+    if (auto sd_text = UsesSDFolder() ? std::nullopt :
+                                        Common::ReadFileFromSDImage(SD_SOURCE_FOLDER + file_name);
+        sd_text && CodeFile::Parse(*sd_text))
+    {
+      old_text = std::move(*sd_text);
+      if (!SaveTextFile(path, old_text))
+        return false;
+    }
+    else
+    {
+      return SaveTextFile(path, text);
+    }
+  }
 
   auto new_file = CodeFile::Parse(std::move(text));
   if (!new_file)
@@ -380,9 +405,23 @@ std::string GetGCTPath()
   return File::GetUserPath(D_WIISDCARDSYNCFOLDER_IDX) + SD_GCT_PATH;
 }
 
+std::optional<std::string> ReadGCT()
+{
+  if (!UsesSDFolder())
+    return Common::ReadFileFromSDImage(SD_GCT_PATH);
+
+  std::string gct;
+  if (!File::ReadFileToString(GetGCTPath(), gct))
+    return std::nullopt;
+  return gct;
+}
+
 std::string GetSourcePath(std::string_view file_name)
 {
-  return File::GetUserPath(D_WIISDCARDSYNCFOLDER_IDX) + SD_SOURCE_FOLDER + std::string(file_name);
+  const std::string folder = UsesSDFolder() ?
+                                 File::GetUserPath(D_WIISDCARDSYNCFOLDER_IDX) + SD_SOURCE_FOLDER :
+                                 File::GetUserPath(D_USER_IDX) + "MinusHax/";
+  return folder + std::string(file_name);
 }
 
 std::string GetBundledSourceFolder()
@@ -392,9 +431,6 @@ std::string GetBundledSourceFolder()
 
 bool InstallSourceFiles(const std::string& bundled_folder)
 {
-  if (!File::Exists(GetGCTPath()))
-    return true;
-
   constexpr std::string_view EXTENSION = ".txt";
   bool success = true;
   for (const std::string& bundled_path : Common::DoFileSearch(bundled_folder, EXTENSION))
@@ -455,9 +491,9 @@ PackageResult Package(const std::string& gct, std::span<const SourceFile> source
   if (!BackUpGCT())
     return PackageResult::FolderWriteFailed;
 
-  // The SD card goes first. If it fails, the folder still has the old GCT, so the settings show up
-  // as not compiled yet. The source files are included so that unpacking the SD card doesn't bring
-  // back old settings.
+  // The SD card goes first. If it fails, the folder (if used) still has the old GCT, so the settings
+  // show up as not compiled yet. The source files are included so that unpacking the SD card doesn't
+  // bring back old settings.
   std::vector<Common::SDImageFile> sd_files;
   for (const SourceFile& source_file : source_files)
     sd_files.push_back({SD_SOURCE_FOLDER + source_file.file_name, source_file.text});
@@ -470,7 +506,7 @@ PackageResult Package(const std::string& gct, std::span<const SourceFile> source
     if (!SaveTextFile(GetSourcePath(source_file.file_name), source_file.text))
       return PackageResult::FolderWriteFailed;
   }
-  if (!WriteFileAtomically(GetGCTPath(), gct))
+  if (UsesSDFolder() && !WriteFileAtomically(GetGCTPath(), gct))
     return PackageResult::FolderWriteFailed;
   return PackageResult::Success;
 }

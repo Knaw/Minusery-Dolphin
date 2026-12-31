@@ -80,9 +80,9 @@ void ShowSaveError(QWidget* parent, const std::string& path)
 }
 }  // namespace
 
-RandomPoolSection::RandomPoolSection(std::string path, std::string_view prefix, Strings strings,
+RandomPoolSection::RandomPoolSection(std::string file_name, std::string_view prefix, Strings strings,
                                      QWidget* parent)
-    : QWidget(parent), m_path(std::move(path)), m_prefix(prefix), m_strings(std::move(strings))
+    : QWidget(parent), m_file_name(std::move(file_name)), m_prefix(prefix), m_strings(std::move(strings))
 {
   auto* const layout = new QVBoxLayout{this};
   layout->addWidget(CreateWrappedLabel(m_strings.description));
@@ -112,6 +112,7 @@ void RandomPoolSection::Reload()
   m_toggles.clear();
   m_code_file.reset();
   m_problem.clear();
+  m_path = MinusHax::GetSourcePath(m_file_name);
 
   std::string text;
   if (File::ReadFileToString(m_path, text))

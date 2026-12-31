@@ -4,6 +4,7 @@
 #pragma once
 
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -26,12 +27,13 @@ struct SDImageFile
 };
 
 // Creates or replaces individual files in the existing SD image, leaving everything else on it
-// alone. The directories the files go in must already exist. Files are written in order, and each
-// is read back before it replaces the old version.
+// alone. Missing directories are created. Files are written in order, and each is read back before it
+// replaces the old version.
 bool WriteFilesToSDImage(const std::vector<SDImageFile>& files);
 
 // Whether the SD image can be read and has this file. Uses forward slashes, like above.
 bool SDImageHasFile(const std::string& path);
+std::optional<std::string> ReadFileFromSDImage(const std::string& path);
 
 class FatFsCallbacks
 {

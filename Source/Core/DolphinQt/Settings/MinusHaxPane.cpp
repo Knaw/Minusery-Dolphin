@@ -4,6 +4,7 @@
 #include "DolphinQt/Settings/MinusHaxPane.h"
 
 #include <future>
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -65,13 +66,13 @@ void MinusHaxPane::showEvent(QShowEvent* event)
 void MinusHaxPane::CreateSections(QVBoxLayout* main_layout)
 {
   m_characters = new RandomPoolSection(
-      MinusHax::GetSourcePath(RANDOM_SELECT_FILE), MinusHax::RANDOM_CHARACTER_PREFIX,
+      RANDOM_SELECT_FILE, MinusHax::RANDOM_CHARACTER_PREFIX,
       {tr("Random only picks the characters that are checked. Unchecked characters stay on the "
           "roster and can still be picked by hand."),
        tr("%1 of %2 characters in the random pool"),
        tr("With every character unchecked, Random picks from the full roster.")});
   m_stages = new RandomPoolSection(
-      MinusHax::GetSourcePath(STAGE_SELECT_FILE), MinusHax::RANDOM_STAGE_PREFIX,
+      STAGE_SELECT_FILE, MinusHax::RANDOM_STAGE_PREFIX,
       {tr("Random only picks the stages that are checked. Unchecked stages stay on the stage "
           "select screen and can still be picked by hand. This replaces the game's own Random "
           "Stage Switch each time the game starts."),
@@ -192,7 +193,7 @@ void MinusHaxPane::UpdateCompileSection()
   const QString problem = GetProblem();
   m_compile_button->setEnabled(problem.isEmpty() && !running);
 
-  std::string gct;
+  std::optional<std::string> gct;
   if (!problem.isEmpty())
   {
     m_compile_status->setText(problem);
@@ -201,15 +202,17 @@ void MinusHaxPane::UpdateCompileSection()
   {
     m_compile_status->setText(tr("Stop the game to compile and package a new GCT."));
   }
-  else if (!File::ReadFileToString(MinusHax::GetGCTPath(), gct))
+  else if (gct = MinusHax::ReadGCT(); !gct)
   {
-    m_compile_status->setText(tr("%1 was not found.").arg(NativePath(MinusHax::GetGCTPath())));
+    m_compile_status->setText(tr("RSBE01.GCT was not found on the virtual SD card (%1) or in the SD "
+                                 "sync folder. Check both paths in the Wii settings.")
+                                  .arg(NativePath(File::GetUserPath(F_WIISDCARDIMAGE_IDX))));
     m_compile_button->setEnabled(false);
   }
   else
   {
-    const MinusHax::CompileResult result = Compile(gct);
-    const bool up_to_date = !result.error && result.gct == gct;
+    const MinusHax::CompileResult result = Compile(*gct);
+    const bool up_to_date = !result.error && result.gct == *gct;
     m_compile_status->setText(up_to_date ? tr("RSBE01.GCT already has these settings.") :
                                            tr("You have changes that are not in RSBE01.GCT yet."));
   }
@@ -222,11 +225,11 @@ void MinusHaxPane::CompileAndPackage()
   if (!m_compile_button->isEnabled())
     return;
 
-  std::string gct;
-  if (!File::ReadFileToString(MinusHax::GetGCTPath(), gct))
+  const auto gct = MinusHax::ReadGCT();
+  if (!gct)
     return;
 
-  const MinusHax::CompileResult compiled = Compile(gct);
+  const MinusHax::CompileResult compiled = Compile(*gct);
   if (compiled.error)
   {
     QString reason;
@@ -284,8 +287,8 @@ void MinusHaxPane::CompileAndPackage()
   case MinusHax::PackageResult::FolderWriteFailed:
     ModalMessageBox::critical(
         this, tr("Minus Hax"),
-        tr("Could not back up or replace %1, or the source files of its codes.")
-            .arg(NativePath(MinusHax::GetGCTPath())));
+        tr("Could not back up or replace RSBE01.GCT, or the source files of its codes in %1.")
+            .arg(NativePath(MinusHax::GetSourcePath(""))));
     break;
   }
 }

@@ -89,19 +89,22 @@ CompileResult Compile(std::string_view gct, std::span<const CodeFile> code_files
 // end. Disabled ones are taken out. All other codes stay where they are.
 CompileResult ApplyFixes(std::string_view gct, const CodeFile& fixes);
 
+// Path of the GCT in the SD sync folder. It doesn't have to exist.
 std::string GetGCTPath();
-// Path of a source file of the codes, such as "RandomSelect.asm".
+// Reads the GCT from the SD sync folder, or from the virtual SD card if the folder has none.
+std::optional<std::string> ReadGCT();
+// Path of a source file of the codes, such as "RandomSelect.asm". It's in the SD sync folder, or in
+// User/MinusHax if that folder has no GCT.
 std::string GetSourcePath(std::string_view file_name);
 
 // Where Dolphin keeps its own copies of the source files.
 std::string GetBundledSourceFolder();
 
 // Dolphin comes with the source files that aren't part of Brawl Minus itself. This puts missing ones
-// in the SD sync folder. If the codes in one have changed since, it's replaced, but the codes in it
+// where GetSourcePath says. If the codes in one have changed since, it's replaced, but the codes in it
 // stay on or off as they were, and the old file is kept in the Backup folder. Any file added to
 // Sys/MinusHax (with .txt at the end, or CMake would try to assemble it) is included.
-// Does nothing if the folder has no GCT: packing an SD card from a folder that isn't complete would
-// replace a good one. Returns false if a file couldn't be written.
+// Returns false if a file couldn't be written.
 bool InstallSourceFiles(const std::string& bundled_folder = GetBundledSourceFolder());
 
 // Changes to codes that are part of Brawl Minus, see Sys/MinusHax/GCT/Fixes.txt. Returns nothing if
@@ -138,8 +141,8 @@ enum class PackageResult
   FolderWriteFailed,
 };
 
-// Puts the GCT and the source files on the virtual SD card and in the SD sync folder. The GCT being
-// replaced is kept in the Backup folder. Must not be called while emulation is running.
+// Puts the GCT and the source files on the virtual SD card, and in the SD sync folder if that has a
+// GCT. The GCT being replaced is kept in the Backup folder. Must not be called while emulation is running.
 PackageResult Package(const std::string& gct, std::span<const SourceFile> source_files);
 
 // Creates the folder if needed. The old file is kept if this fails.

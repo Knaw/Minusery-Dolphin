@@ -34,7 +34,7 @@ public:
     QString all_unchecked;
   };
 
-  RandomPoolSection(std::string path, std::string_view prefix, Strings strings,
+  RandomPoolSection(std::string file_name, std::string_view prefix, Strings strings,
                     QWidget* parent = nullptr);
 
   // Reads the source file again, in case it was edited or the SD card was unpacked.
@@ -53,6 +53,7 @@ private:
   void SetAllAllowed(bool allowed);
   void Update();
 
+  std::string m_file_name;
   std::string m_path;
   std::string_view m_prefix;
   Strings m_strings;

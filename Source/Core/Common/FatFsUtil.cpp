@@ -845,6 +845,14 @@ static bool ReplaceFileInMountedImage(const SDImageFile& file)
     return false;
   };
 
+  for (size_t end = file.path.find('/'); end != std::string::npos;
+       end = file.path.find('/', end + 1))
+  {
+    const auto error_code = f_mkdir(file.path.substr(0, end).c_str());
+    if (error_code != FR_EXIST && !check(error_code, "create the folder of"))
+      return false;
+  }
+
   // Write to a temporary file first so that the old version survives if anything goes wrong.
   const std::string temp_path =
       file.path.substr(0, file.path.find_last_of('/') + 1) + "DOLPHIN.TMP";
@@ -940,7 +948,7 @@ bool WriteFilesToSDImage(const std::vector<SDImageFile>& files)
   return true;
 }
 
-bool SDImageHasFile(const std::string& path)
+static bool ReadSDImage(const std::function<bool()>& function)
 {
   std::lock_guard lk(s_fatfs_mutex);
   SDCardFatFsCallbacks callbacks;
@@ -956,9 +964,34 @@ bool SDImageHasFile(const std::string& path)
   if (f_mount(&fs, "", 0) != FR_OK)
     return false;
   Common::ScopeGuard unmount_guard{[] { f_unmount(""); }};
+  return function();
+}
 
-  FILINFO info{};
-  return f_stat(path.c_str(), &info) == FR_OK;
+bool SDImageHasFile(const std::string& path)
+{
+  return ReadSDImage([&path] {
+    FILINFO info{};
+    return f_stat(path.c_str(), &info) == FR_OK;
+  });
+}
+
+std::optional<std::string> ReadFileFromSDImage(const std::string& path)
+{
+  std::string contents;
+  const bool success = ReadSDImage([&] {
+    FIL handle{};
+    if (f_open(&handle, path.c_str(), FA_READ) != FR_OK)
+      return false;
+    Common::ScopeGuard close_guard{[&handle] { f_close(&handle); }};
+
+    contents.resize(static_cast<size_t>(f_size(&handle)));
+    UINT read = 0;
+    return f_read(&handle, contents.data(), static_cast<UINT>(contents.size()), &read) == FR_OK &&
+           read == contents.size();
+  });
+  if (!success)
+    return std::nullopt;
+  return contents;
 }
 
 void RunInFatFsContext(FatFsCallbacks& callbacks, const std::function<void()>& function)

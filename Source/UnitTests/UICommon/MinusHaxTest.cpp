@@ -399,19 +399,23 @@ TEST(MinusHax, InstallsSourceFiles)
   const std::string user_dir = File::CreateTempDir();
   ASSERT_FALSE(user_dir.empty());
   UICommon::SetUserDirectory(user_dir);
-  const std::string characters = MinusHax::GetSourcePath("RandomSelect.asm");
-  const std::string stages = MinusHax::GetSourcePath("StageSelect.asm");
   const std::string backup = File::GetUserPath(D_BACKUP_IDX) + "MinusHax/RandomSelect.asm";
   const auto install = [] { return MinusHax::InstallSourceFiles(GetRealBundledFolder()); };
   ASSERT_TRUE(File::IsDirectory(GetRealBundledFolder()));
 
-  // Without a GCT, nothing is put in the folder.
+  // Without a GCT, nothing is put in the SD folder.
+  const std::string sd_folder = File::GetUserPath(D_WIISDCARDSYNCFOLDER_IDX);
   EXPECT_TRUE(install());
-  EXPECT_FALSE(File::Exists(characters));
+  EXPECT_TRUE(File::Exists(user_dir + "/MinusHax/RandomSelect.asm"));
+  EXPECT_FALSE(File::Exists(sd_folder + "Minusery"));
 
   const std::string gct = GCT({0x04000000, 0x12345678});
   ASSERT_TRUE(File::CreateFullPath(MinusHax::GetGCTPath()));
   ASSERT_TRUE(File::WriteStringToFile(MinusHax::GetGCTPath(), gct));
+  const std::string characters = MinusHax::GetSourcePath("RandomSelect.asm");
+  const std::string stages = MinusHax::GetSourcePath("StageSelect.asm");
+  EXPECT_TRUE(characters.starts_with(sd_folder));
+  EXPECT_FALSE(File::Exists(characters));
   EXPECT_TRUE(install());
 
   std::string text;
@@ -458,6 +462,55 @@ TEST(MinusHax, InstallsSourceFiles)
   EXPECT_TRUE(install());
   ASSERT_TRUE(File::ReadFileToString(characters, text));
   EXPECT_EQ(text, "Damaged");
+
+  File::DeleteDirRecursively(user_dir);
+}
+
+// Brawl Minus comes with an SD card image, but not with the folder it was made from.
+TEST(MinusHax, WorksWithOnlyTheSDImage)
+{
+  const std::string user_dir = File::CreateTempDir();
+  ASSERT_FALSE(user_dir.empty());
+  UICommon::SetUserDirectory(user_dir);
+  const std::string sd_folder = File::GetUserPath(D_WIISDCARDSYNCFOLDER_IDX);
+  const std::string gct = GCT({0x04000000, 0x12345678});
+  const auto not_cancelled = [] { return false; };
+  EXPECT_FALSE(MinusHax::ReadGCT());
+
+  ASSERT_TRUE(File::CreateFullPath(MinusHax::GetGCTPath()));
+  ASSERT_TRUE(File::WriteStringToFile(MinusHax::GetGCTPath(), gct));
+  ASSERT_TRUE(File::CreateFullPath(File::GetUserPath(F_WIISDCARDIMAGE_IDX)));
+  ASSERT_TRUE(Common::SyncSDFolderToSDImage(not_cancelled, false));
+  ASSERT_TRUE(File::DeleteDirRecursively(sd_folder));
+  EXPECT_EQ(MinusHax::ReadGCT(), gct);
+
+  ASSERT_TRUE(MinusHax::InstallSourceFiles(GetRealBundledFolder()));
+  const std::string path = MinusHax::GetSourcePath("RandomSelect.asm");
+  EXPECT_EQ(path, user_dir + "/MinusHax/RandomSelect.asm");
+  std::string text;
+  ASSERT_TRUE(File::ReadFileToString(path, text));
+  auto code_file = MinusHax::CodeFile::Parse(text).value();
+  code_file.SetEnabled(
+      MinusHax::GetRandomToggles(code_file, MinusHax::RANDOM_CHARACTER_PREFIX)[3].code_index, true);
+
+  const std::string new_gct = MinusHax::Compile(gct, code_file).gct;
+  // The folder for the source files isn't on the SD card yet.
+  ASSERT_EQ(MinusHax::Package(new_gct, std::vector<MinusHax::SourceFile>{
+                                           {"RandomSelect.asm", code_file.GetText()}}),
+            MinusHax::PackageResult::Success);
+  EXPECT_FALSE(File::Exists(sd_folder + "Minusery"));
+  EXPECT_EQ(MinusHax::ReadGCT(), new_gct);
+  ASSERT_TRUE(File::ReadFileToString(path, text));
+  EXPECT_EQ(text, code_file.GetText());
+  ASSERT_TRUE(File::ReadFileToString(
+      File::GetUserPath(D_BACKUP_IDX) + "MinusHax/RSBE01 (previous).GCT", text));
+  EXPECT_EQ(text, gct);
+
+  // Settings that came with the SD card are used.
+  ASSERT_TRUE(File::Delete(path));
+  ASSERT_TRUE(MinusHax::InstallSourceFiles(GetRealBundledFolder()));
+  ASSERT_TRUE(File::ReadFileToString(path, text));
+  EXPECT_EQ(text, code_file.GetText());
 
   File::DeleteDirRecursively(user_dir);
 }
