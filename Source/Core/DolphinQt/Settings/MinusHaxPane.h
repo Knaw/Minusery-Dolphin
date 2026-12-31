@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <string>
 #include <vector>
 
 #include <QWidget>
@@ -42,6 +43,8 @@ private:
   QString GetProblem() const;
   std::vector<MinusHax::CodeFile> GetCodeFiles() const;
   std::vector<MinusHax::SourceFile> GetSourceFiles() const;
+  // Puts the fixes that come with Dolphin and the settings of all sections in the GCT.
+  MinusHax::CompileResult Compile(const std::string& gct) const;
 
   RandomPoolSection* m_characters;
   RandomPoolSection* m_stages;

@@ -131,7 +131,7 @@ void MinusHaxPane::CreateCompileSection(QVBoxLayout* main_layout)
 
 void MinusHaxPane::Reload()
 {
-  MinusHax::InstallMissingSourceFiles();
+  MinusHax::InstallSourceFiles();
   m_characters->Reload();
   m_stages->Reload();
   m_match_settings->Reload();
@@ -176,6 +176,16 @@ std::vector<MinusHax::SourceFile> MinusHaxPane::GetSourceFiles() const
   return source_files;
 }
 
+MinusHax::CompileResult MinusHaxPane::Compile(const std::string& gct) const
+{
+  const auto fixes = MinusHax::LoadFixes();
+  if (!fixes)
+    return MinusHax::Compile(gct, GetCodeFiles());
+
+  const MinusHax::CompileResult fixed = MinusHax::ApplyFixes(gct, *fixes);
+  return fixed.error ? fixed : MinusHax::Compile(fixed.gct, GetCodeFiles());
+}
+
 void MinusHaxPane::UpdateCompileSection()
 {
   const bool running = !Core::IsUninitialized(Core::System::GetInstance());
@@ -198,7 +208,7 @@ void MinusHaxPane::UpdateCompileSection()
   }
   else
   {
-    const MinusHax::CompileResult result = MinusHax::Compile(gct, GetCodeFiles());
+    const MinusHax::CompileResult result = Compile(gct);
     const bool up_to_date = !result.error && result.gct == gct;
     m_compile_status->setText(up_to_date ? tr("RSBE01.GCT already has these settings.") :
                                            tr("You have changes that are not in RSBE01.GCT yet."));
@@ -216,7 +226,7 @@ void MinusHaxPane::CompileAndPackage()
   if (!File::ReadFileToString(MinusHax::GetGCTPath(), gct))
     return;
 
-  const MinusHax::CompileResult compiled = MinusHax::Compile(gct, GetCodeFiles());
+  const MinusHax::CompileResult compiled = Compile(gct);
   if (compiled.error)
   {
     QString reason;
@@ -224,9 +234,6 @@ void MinusHaxPane::CompileAndPackage()
     {
     case MinusHax::CompileError::InvalidGCT:
       reason = tr("RSBE01.GCT is damaged or uses codes that this tab doesn't support.");
-      break;
-    case MinusHax::CompileError::ConflictingCode:
-      reason = tr("RSBE01.GCT has a different code in the place of one of these.");
       break;
     case MinusHax::CompileError::TooLarge:
       reason = tr("The new RSBE01.GCT would be too large for the game to load.");

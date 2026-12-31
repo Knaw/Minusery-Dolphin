@@ -70,8 +70,6 @@ enum class CompileError
 {
   // Not a GCT, or it has code types we don't know the length of.
   InvalidGCT,
-  // The GCT has a different code where one of ours goes.
-  ConflictingCode,
   // The result would run into the memory that the codes use for their data.
   TooLarge,
 };
@@ -82,9 +80,14 @@ struct CompileResult
   std::optional<CompileError> error;
 };
 
-// Returns gct with the codes of code_file replaced by the ones that are currently enabled.
+// Returns gct with the codes of code_file replaced by the ones that are currently enabled. Other
+// codes for the same addresses are taken to be older versions of ours, and are replaced too.
 CompileResult Compile(std::string_view gct, const CodeFile& code_file);
 CompileResult Compile(std::string_view gct, std::span<const CodeFile> code_files);
+
+// Replaces each enabled code of fixes where it is in the GCT, going by its address, or adds it at the
+// end. Disabled ones are taken out. All other codes stay where they are.
+CompileResult ApplyFixes(std::string_view gct, const CodeFile& fixes);
 
 std::string GetGCTPath();
 // Path of a source file of the codes, such as "RandomSelect.asm".
@@ -93,12 +96,17 @@ std::string GetSourcePath(std::string_view file_name);
 // Where Dolphin keeps its own copies of the source files.
 std::string GetBundledSourceFolder();
 
-// Dolphin comes with the source files that aren't part of Brawl Minus itself. This puts the ones that
-// are missing in the SD sync folder, and never changes the ones that are there. Any file added to
+// Dolphin comes with the source files that aren't part of Brawl Minus itself. This puts missing ones
+// in the SD sync folder. If the codes in one have changed since, it's replaced, but the codes in it
+// stay on or off as they were, and the old file is kept in the Backup folder. Any file added to
 // Sys/MinusHax (with .txt at the end, or CMake would try to assemble it) is included.
 // Does nothing if the folder has no GCT: packing an SD card from a folder that isn't complete would
 // replace a good one. Returns false if a file couldn't be written.
-bool InstallMissingSourceFiles(const std::string& bundled_folder = GetBundledSourceFolder());
+bool InstallSourceFiles(const std::string& bundled_folder = GetBundledSourceFolder());
+
+// Changes to codes that are part of Brawl Minus, see Sys/MinusHax/GCT/Fixes.txt. Returns nothing if
+// the file is missing or damaged.
+std::optional<CodeFile> LoadFixes(const std::string& bundled_folder = GetBundledSourceFolder());
 
 struct SourceFile
 {

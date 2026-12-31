@@ -94,6 +94,44 @@ size_t GetCodeLength(std::string_view data)
   }
 }
 
+// Whether both are for the same address, and of the same type.
+bool HasSameTarget(const Code& code, std::string_view other)
+{
+  return AsStringView(code.bytes).substr(0, 4) == other.substr(0, 4);
+}
+
+// Returns the codes in a GCT, or nothing if it isn't valid.
+std::optional<std::vector<std::string_view>> SplitGCT(std::string_view gct)
+{
+  if (gct.size() < GCT_HEADER.size() + GCT_FOOTER.size() || gct.size() % LINE_SIZE != 0 ||
+      !gct.starts_with(GCT_HEADER) || !gct.ends_with(GCT_FOOTER))
+  {
+    return std::nullopt;
+  }
+
+  std::vector<std::string_view> result;
+  std::string_view rest = gct;
+  rest.remove_prefix(GCT_HEADER.size());
+  rest.remove_suffix(GCT_FOOTER.size());
+  while (!rest.empty())
+  {
+    const size_t length = GetCodeLength(rest);
+    if (length == 0 || length > rest.size())
+      return std::nullopt;
+    result.push_back(rest.substr(0, length));
+    rest.remove_prefix(length);
+  }
+  return result;
+}
+
+CompileResult FinishGCT(std::string gct)
+{
+  gct += GCT_FOOTER;
+  if (gct.size() > MAX_GCT_SIZE)
+    return {{}, CompileError::TooLarge};
+  return {std::move(gct), std::nullopt};
+}
+
 bool WriteFileAtomically(const std::string& path, std::string_view contents)
 {
   const std::string temp_path = File::GetTempFilenameForAtomicWrite(path);
@@ -121,6 +159,42 @@ bool BackUpGCT()
   if (!File::Exists(first_path) && !File::CopyRegularFile(GetGCTPath(), first_path))
     return false;
   return File::CopyRegularFile(GetGCTPath(), folder + "RSBE01 (previous).GCT");
+}
+bool InstallSourceFile(const std::string& bundled_path, const std::string& file_name)
+{
+  std::string text;
+  if (!File::ReadFileToString(bundled_path, text))
+    return false;
+
+  const std::string path = GetSourcePath(file_name);
+  std::string old_text;
+  if (!File::ReadFileToString(path, old_text))
+    return !File::Exists(path) && SaveTextFile(path, text);
+
+  auto new_file = CodeFile::Parse(std::move(text));
+  if (!new_file)
+    return false;
+  // If it's damaged, the tab says so. Don't throw away what's in it.
+  const auto old_file = CodeFile::Parse(old_text);
+  if (!old_file)
+    return true;
+
+  const std::vector<Code>& old_codes = old_file->GetCodes();
+  if (std::ranges::equal(new_file->GetCodes(), old_codes, [](const Code& a, const Code& b) {
+        return a.name == b.name && a.bytes == b.bytes;
+      }))
+  {
+    return true;
+  }
+
+  for (size_t i = 0; i < new_file->GetCodes().size(); ++i)
+  {
+    const auto old_code = std::ranges::find(old_codes, new_file->GetCodes()[i].name, &Code::name);
+    if (old_code != old_codes.end())
+      new_file->SetEnabled(i, old_code->enabled);
+  }
+  return SaveTextFile(File::GetUserPath(D_BACKUP_IDX) + "MinusHax/" + file_name, old_text) &&
+         SaveTextFile(path, new_file->GetText());
 }
 }  // namespace
 
@@ -214,47 +288,28 @@ std::vector<RandomToggle> GetRandomToggles(const CodeFile& code_file, std::strin
 
 CompileResult Compile(std::string_view gct, const CodeFile& code_file)
 {
-  if (gct.size() < GCT_HEADER.size() + GCT_FOOTER.size() || gct.size() % LINE_SIZE != 0 ||
-      !gct.starts_with(GCT_HEADER) || !gct.ends_with(GCT_FOOTER))
-  {
+  const auto current_codes = SplitGCT(gct);
+  if (!current_codes)
     return {{}, CompileError::InvalidGCT};
-  }
 
   const std::vector<Code>& codes = code_file.GetCodes();
-  const std::string_view body = gct.substr(0, gct.size() - GCT_FOOTER.size());
-
   std::string output{GCT_HEADER};
   // Our codes go back to where the first of them was, or to the end if there weren't any.
   std::optional<size_t> insert_position;
 
-  size_t position = GCT_HEADER.size();
-  while (position < body.size())
+  for (const std::string_view current : *current_codes)
   {
-    const std::string_view rest = body.substr(position);
-    const size_t length = GetCodeLength(rest);
-    if (length == 0 || length > rest.size())
-      return {{}, CompileError::InvalidGCT};
-
-    const std::string_view current = rest.substr(0, length);
-    const auto is_current = [current](const Code& code) { return IsSameCode(code, current); };
-    const auto has_same_target = [current](const Code& code) {
-      return AsStringView(code.bytes).substr(0, 4) == current.substr(0, 4);
-    };
-
-    if (std::ranges::any_of(codes, is_current))
+    if (std::ranges::any_of(codes, [current](const Code& code) {
+          return IsSameCode(code, current) || HasSameTarget(code, current);
+        }))
     {
       if (!insert_position)
         insert_position = output.size();
-    }
-    else if (std::ranges::any_of(codes, has_same_target))
-    {
-      return {{}, CompileError::ConflictingCode};
     }
     else
     {
       output += current;
     }
-    position += length;
   }
 
   std::string enabled_codes;
@@ -264,11 +319,7 @@ CompileResult Compile(std::string_view gct, const CodeFile& code_file)
       enabled_codes += AsStringView(code.bytes);
   }
   output.insert(insert_position.value_or(output.size()), enabled_codes);
-  output += GCT_FOOTER;
-
-  if (output.size() > MAX_GCT_SIZE)
-    return {{}, CompileError::TooLarge};
-  return {std::move(output), std::nullopt};
+  return FinishGCT(std::move(output));
 }
 
 CompileResult Compile(std::string_view gct, std::span<const CodeFile> code_files)
@@ -281,6 +332,41 @@ CompileResult Compile(std::string_view gct, std::span<const CodeFile> code_files
       break;
   }
   return result;
+}
+
+CompileResult ApplyFixes(std::string_view gct, const CodeFile& fixes)
+{
+  const auto current_codes = SplitGCT(gct);
+  if (!current_codes)
+    return {{}, CompileError::InvalidGCT};
+
+  const std::vector<Code>& codes = fixes.GetCodes();
+  std::vector<bool> done(codes.size());
+  std::string output{GCT_HEADER};
+  for (const std::string_view current : *current_codes)
+  {
+    const auto code = std::ranges::find_if(codes, [current](const Code& candidate) {
+      // Only take out exactly what's in the file.
+      return candidate.enabled ? HasSameTarget(candidate, current) : IsSameCode(candidate, current);
+    });
+    if (code == codes.end())
+    {
+      output += current;
+      continue;
+    }
+
+    const size_t index = static_cast<size_t>(code - codes.begin());
+    if (code->enabled && !done[index])
+      output += AsStringView(code->bytes);
+    done[index] = true;
+  }
+
+  for (size_t i = 0; i < codes.size(); ++i)
+  {
+    if (codes[i].enabled && !done[i])
+      output += AsStringView(codes[i].bytes);
+  }
+  return FinishGCT(std::move(output));
 }
 
 std::string GetGCTPath()
@@ -298,7 +384,7 @@ std::string GetBundledSourceFolder()
   return File::GetSysDirectory() + "MinusHax/";
 }
 
-bool InstallMissingSourceFiles(const std::string& bundled_folder)
+bool InstallSourceFiles(const std::string& bundled_folder)
 {
   if (!File::Exists(GetGCTPath()))
     return true;
@@ -309,18 +395,21 @@ bool InstallMissingSourceFiles(const std::string& bundled_folder)
   {
     std::string file_name = PathToFileName(bundled_path);
     file_name.resize(file_name.size() - EXTENSION.size());
-    const std::string path = GetSourcePath(file_name);
-    if (File::Exists(path))
-      continue;
-
-    std::string text;
-    if (!File::ReadFileToString(bundled_path, text) || !SaveTextFile(path, text))
+    if (!InstallSourceFile(bundled_path, file_name))
     {
-      ERROR_LOG_FMT(COMMON, "Failed to install {}", path);
+      ERROR_LOG_FMT(COMMON, "Failed to install {}", file_name);
       success = false;
     }
   }
   return success;
+}
+
+std::optional<CodeFile> LoadFixes(const std::string& bundled_folder)
+{
+  std::string text;
+  if (!File::ReadFileToString(bundled_folder + "GCT/Fixes.txt", text))
+    return std::nullopt;
+  return CodeFile::Parse(std::move(text));
 }
 
 PackageResult Package(const std::string& gct, std::span<const SourceFile> source_files)

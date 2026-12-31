@@ -172,9 +172,6 @@ TEST(MinusHax, CompileErrors)
   // End of codes in the middle of the file
   EXPECT_EQ(MinusHax::Compile(GCT({0xF0000000, 0, 0x04000000, 0}), code_file).error,
             CompileError::InvalidGCT);
-  // Another code hooks the same address
-  EXPECT_EQ(MinusHax::Compile(GCT({0xC2683154, 1, 0x38600000, 0}), code_file).error,
-            CompileError::ConflictingCode);
   EXPECT_EQ(MinusHax::Compile(GCT(std::vector<u32>(0x198D8 / 4)), code_file).error,
             CompileError::TooLarge);
 }
@@ -318,10 +315,10 @@ TEST(MinusHax, CompileReplacesMatchSettings)
   EXPECT_EQ(changes, expected);
   EXPECT_EQ(MinusHax::Compile(second.gct, before).gct, first.gct);
 
-  // A different code at the same address isn't replaced.
+  // An older version of a code is replaced.
   std::string other = first.gct;
   other[other.size() - 9] ^= 1;
-  EXPECT_EQ(MinusHax::Compile(other, before).error, MinusHax::CompileError::ConflictingCode);
+  EXPECT_EQ(MinusHax::Compile(other, before).gct, first.gct);
 }
 
 TEST(MinusHax, PackageReplacesOnlyItsFiles)
@@ -379,52 +376,105 @@ TEST(MinusHax, PackageReplacesOnlyItsFiles)
   File::DeleteDirRecursively(user_dir);
 }
 
-TEST(MinusHax, InstallsMissingSourceFiles)
+namespace
+{
+std::string GetRealBundledFolder()
+{
+  std::string folder = File::GetExeDirectory();
+#ifdef __APPLE__
+  // Without an app bundle, this is one level too high.
+  folder += "/Tests";
+#endif
+  return folder + "/Sys/MinusHax/";
+}
+}  // namespace
+
+TEST(MinusHax, InstallsSourceFiles)
 {
   const std::string user_dir = File::CreateTempDir();
   ASSERT_FALSE(user_dir.empty());
   UICommon::SetUserDirectory(user_dir);
-  std::string bundled_folder = File::GetExeDirectory();
-#ifdef __APPLE__
-  // Without an app bundle, this is one level too high.
-  bundled_folder += "/Tests";
-#endif
-  bundled_folder += "/Sys/MinusHax/";
-  ASSERT_TRUE(File::IsDirectory(bundled_folder));
   const std::string characters = MinusHax::GetSourcePath("RandomSelect.asm");
   const std::string stages = MinusHax::GetSourcePath("StageSelect.asm");
+  const std::string backup = File::GetUserPath(D_BACKUP_IDX) + "MinusHax/RandomSelect.asm";
+  const auto install = [] { return MinusHax::InstallSourceFiles(GetRealBundledFolder()); };
+  ASSERT_TRUE(File::IsDirectory(GetRealBundledFolder()));
 
   // Without a GCT, nothing is put in the folder.
-  EXPECT_TRUE(MinusHax::InstallMissingSourceFiles(bundled_folder));
+  EXPECT_TRUE(install());
   EXPECT_FALSE(File::Exists(characters));
 
   const std::string gct = GCT({0x04000000, 0x12345678});
   ASSERT_TRUE(File::CreateFullPath(MinusHax::GetGCTPath()));
   ASSERT_TRUE(File::WriteStringToFile(MinusHax::GetGCTPath(), gct));
-  ASSERT_TRUE(MinusHax::SaveTextFile(characters, "Changed by the user"));
-  EXPECT_TRUE(MinusHax::InstallMissingSourceFiles(bundled_folder));
+  EXPECT_TRUE(install());
 
   std::string text;
-  ASSERT_TRUE(File::ReadFileToString(characters, text));
-  EXPECT_EQ(text, "Changed by the user");
   ASSERT_TRUE(File::ReadFileToString(stages, text));
   const auto stage_file = MinusHax::CodeFile::Parse(text);
   ASSERT_TRUE(stage_file);
   EXPECT_EQ(MinusHax::GetRandomToggles(*stage_file, MinusHax::RANDOM_STAGE_PREFIX).size(), 60u);
 
-  ASSERT_TRUE(File::Delete(characters));
-  EXPECT_TRUE(MinusHax::InstallMissingSourceFiles(bundled_folder));
-  ASSERT_TRUE(File::ReadFileToString(characters, text));
-  const auto character_file = MinusHax::CodeFile::Parse(text);
-  ASSERT_TRUE(character_file);
-  for (const auto& toggle :
-       MinusHax::GetRandomToggles(*character_file, MinusHax::RANDOM_CHARACTER_PREFIX))
-  {
+  std::string original;
+  ASSERT_TRUE(File::ReadFileToString(characters, original));
+  auto character_file = MinusHax::CodeFile::Parse(original).value();
+  const auto toggles =
+      MinusHax::GetRandomToggles(character_file, MinusHax::RANDOM_CHARACTER_PREFIX);
+  EXPECT_EQ(toggles.size(), 45u);
+  for (const auto& toggle : toggles)
     EXPECT_TRUE(toggle.allowed) << toggle.name;
-  }
+  EXPECT_FALSE(MinusHax::Compile(gct, std::vector{character_file, *stage_file}).error);
 
-  const std::vector<MinusHax::CodeFile> code_files{*character_file, *stage_file};
-  EXPECT_FALSE(MinusHax::Compile(gct, code_files).error);
+  // A file with other choices, but the same codes, stays exactly as it is.
+  character_file.SetEnabled(toggles[3].code_index, true);
+  const std::string with_choice = character_file.GetText();
+  ASSERT_TRUE(File::WriteStringToFile(characters, with_choice + "# My comment"));
+  EXPECT_TRUE(install());
+  ASSERT_TRUE(File::ReadFileToString(characters, text));
+  EXPECT_EQ(text, with_choice + "# My comment");
+  EXPECT_FALSE(File::Exists(backup));
+
+  // A file with older codes is replaced, but keeps the choices.
+  std::string older = with_choice;
+  older.replace(older.find("60000000"), 8, "60000001");
+  ASSERT_TRUE(File::WriteStringToFile(characters, older));
+  EXPECT_TRUE(install());
+  ASSERT_TRUE(File::ReadFileToString(characters, text));
+  EXPECT_EQ(text, with_choice);
+  ASSERT_TRUE(File::ReadFileToString(backup, text));
+  EXPECT_EQ(text, older);
+
+  // The older codes are replaced in the GCT too.
+  const auto older_file = MinusHax::CodeFile::Parse(older).value();
+  EXPECT_EQ(MinusHax::Compile(MinusHax::Compile(gct, older_file).gct, character_file).gct,
+            MinusHax::Compile(gct, character_file).gct);
+
+  ASSERT_TRUE(File::WriteStringToFile(characters, "Damaged"));
+  EXPECT_TRUE(install());
+  ASSERT_TRUE(File::ReadFileToString(characters, text));
+  EXPECT_EQ(text, "Damaged");
 
   File::DeleteDirRecursively(user_dir);
+}
+
+TEST(MinusHax, ApplyFixes)
+{
+  const auto fixes = MinusHax::CodeFile::Parse("Replaced\n* C2000010 00000001\n* 11111111 00000000\n"
+                                               "Added\n* C2000020 00000001\n* 22222222 00000000\n"
+                                               "!Taken out\n* 04000030 00000001\n")
+                         .value();
+  const std::string gct = GCT({0x04000000, 1, 0xC2000010, 2, 0x33333333, 0x44444444, 0x55555555, 0,
+                               0x04000030, 1, 0x04000040, 1});
+  const std::string expected = GCT({0x04000000, 1, 0xC2000010, 1, 0x11111111, 0, 0x04000040, 1,
+                                    0xC2000020, 1, 0x22222222, 0});
+  EXPECT_EQ(MinusHax::ApplyFixes(gct, fixes).gct, expected);
+  EXPECT_EQ(MinusHax::ApplyFixes(expected, fixes).gct, expected);
+
+  // Something else for the address of a code that's taken out isn't touched.
+  const std::string other = GCT({0x04000030, 2});
+  EXPECT_TRUE(MinusHax::ApplyFixes(other, fixes).gct.starts_with(other.substr(0, 16)));
+  EXPECT_EQ(MinusHax::ApplyFixes("", fixes).error, MinusHax::CompileError::InvalidGCT);
+
+  EXPECT_TRUE(MinusHax::LoadFixes(GetRealBundledFolder()));
+  EXPECT_FALSE(MinusHax::LoadFixes("does not exist/"));
 }
