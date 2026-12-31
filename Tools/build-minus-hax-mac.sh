@@ -5,20 +5,45 @@
 #
 # It needs Apple's Command Line Tools and Homebrew, and installs a few build packages with Homebrew.
 # Everything else stays in ~/brawl-minus-build. The app goes to ~/Brawl Minus Dolphin for Mac.
+# If files can't be saved in the home folder, both go in /Users/Shared instead. To use another
+# folder, set MINUS_FOLDER to it. Its path can't have spaces.
 # Running it again updates the app and leaves the User folder next to it alone.
 set -euo pipefail
 
 BRANCH="${MINUS_BRANCH:-claude/project-thread-wbezry}"
 REPOSITORY="https://github.com/Knaw/Minusery-Dolphin.git"
-# No spaces, because not all of the build files can handle them.
-WORK="$HOME/brawl-minus-build"
-RESULT="$HOME/Brawl Minus Dolphin for Mac"
-APP="$RESULT/Dolphin Minus Hax.app"
-LOG="$WORK/build.log"
 PACKAGES=(cmake ninja qtbase qtsvg molten-vk)
 
 say() { printf '\n==> %s\n' "$*"; }
 stop() { printf '\nSTOPPED: %s\n' "$*" >&2; exit 1; }
+
+can_write() {
+  local test_file="$1/.brawl-minus-test"
+  mkdir -p "$1" 2>/dev/null && (echo test > "$test_file") 2>/dev/null && rm -f "$test_file"
+}
+
+choose_folder() {
+  local base="" candidate
+  for candidate in ${MINUS_FOLDER:+"$MINUS_FOLDER"} "$HOME" /Users/Shared; do
+    # Not all of the build files can handle spaces.
+    if [ -z "$base" ] && [ "${candidate/ /}" = "$candidate" ] && can_write "$candidate"; then
+      base="$candidate"
+    fi
+  done
+  [ -n "$base" ] || stop "Files can't be saved in $HOME or in /Users/Shared. Set MINUS_FOLDER to a folder that works."
+
+  WORK="$base/brawl-minus-build"
+  RESULT="$base/Brawl Minus Dolphin for Mac"
+  APP="$RESULT/Dolphin Minus Hax.app"
+  LOG="$WORK/build.log"
+  can_write "$WORK" && can_write "$RESULT" || stop "Files can't be saved in $WORK or $RESULT."
+
+  if ! can_write "$HOME"; then
+    # Homebrew and git keep files there too.
+    say "Files can't be saved in $HOME, so this uses $base"
+    export HOMEBREW_CACHE="$WORK/homebrew" HOMEBREW_LOGS="$WORK/homebrew-logs"
+  fi
+}
 
 main() {
   [ "$(uname -s)" = Darwin ] || stop "This script only works on a Mac."
@@ -38,7 +63,7 @@ main() {
   [ -n "$brew" ] || stop "Homebrew is missing. Install it with the command on https://brew.sh, then run this again."
   export PATH="$(dirname "$brew"):$PATH" HOMEBREW_NO_INSTALL_CLEANUP=1
 
-  mkdir -p "$WORK"
+  choose_folder
   local free_gb
   free_gb=$(($(df -k "$WORK" | awk 'NR == 2 { print $4 }') / 1048576))
   [ "$free_gb" -ge 10 ] || stop "This needs about 10 GB of free disk space, and there are $free_gb GB."
@@ -110,7 +135,6 @@ main() {
   codesign --verify --deep --strict "$built" >> "$LOG" 2>&1 || failed "The signature isn't valid."
   "$built/Contents/MacOS/DolphinQt" --version >> "$LOG" 2>&1 || failed "The app was built, but it doesn't start."
 
-  mkdir -p "$RESULT"
   rm -rf "$APP"
   ditto "$built" "$APP"
   touch "$RESULT/portable.txt"
