@@ -1234,10 +1234,9 @@ bool Player::OnMatchEnd(Memory& memory, bool exited)
     m_original_rules.reset();
   }
 
-  if (!exited || m_frames_after_end >= FRAMES_AFTER_END)
-    return false;
-  m_frames_after_end = FRAMES_AFTER_END;
-  return true;
+  if (exited)
+    m_frames_after_end = FRAMES_AFTER_END;
+  return exited;
 }
 
 // Only used on the CPU thread, or when it isn't running.
@@ -1437,6 +1436,7 @@ void Seeker::SetRange(const PlaybackRange& range)
   s_status.range = m_range;
   s_status.is_seeking = true;
   s_status.has_ended = false;
+  s_status.is_match_over = false;
 }
 
 bool Seeker::WantsSavePoint(u32 frame)
@@ -1568,8 +1568,12 @@ void Seeker::Jump(Core::System& system, const PlaybackRange& range)
   }
 }
 
-void EndPlayback()
+void EndPlayback(bool exited)
 {
+  {
+    std::lock_guard lock{s_mutex};
+    s_status.is_match_over = !exited;
+  }
   RunCallback(s_playback_ended_callback);
 }
 }  // namespace
@@ -1789,7 +1793,7 @@ void HookInput(const Core::CPUThreadGuard& guard)
       s_debug->OnFrame(memory, *frame, seed);
   }
   if (is_over)
-    EndPlayback();
+    EndPlayback(false);
 }
 
 void HookSyncCommand(const Core::CPUThreadGuard& guard)
@@ -1831,6 +1835,6 @@ void HookMatchExit(const Core::CPUThreadGuard& guard)
     return;
   s_recorder.Finish(&memory, EndMethod::NoContest);
   if (s_player && s_player->OnMatchEnd(memory, true))
-    EndPlayback();
+    EndPlayback(true);
 }
 }  // namespace MinusReplay

@@ -46,6 +46,7 @@ private:
   void OnSelectionChanged();
   QString GetSelectedPath() const;
   void PlaySelected();
+  void Play(const QString& path, const MinusReplay::PlaybackRange& range);
   void UpdateStatus();
   void SetCompact(bool compact);
   void OpenFolder();

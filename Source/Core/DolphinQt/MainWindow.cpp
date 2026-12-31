@@ -2345,18 +2345,25 @@ void MainWindow::ShowMinusReplays()
 
 void MainWindow::OnMinusReplayEnded()
 {
-  // There's nothing to lose, so don't ask for confirmation.
-  if (!Core::IsUninitialized(m_system) && m_pending_boot == nullptr)
+  if (Core::IsUninitialized(m_system) || m_pending_boot != nullptr)
+    return;
+  // Pausing makes it possible to go back to a moment right away. If the game is unpaused, it leaves
+  // the match, and then there's nothing left to see.
+  if (IsMinusReplaysWindowVisible() && MinusReplay::GetPlaybackStatus().is_match_over)
+    Core::SetState(m_system, Core::State::Paused);
+  else  // There's nothing to lose, so don't ask for confirmation.
     ForceStop();
+}
+
+bool MainWindow::IsMinusReplaysWindowVisible() const
+{
+  return m_minus_replays_window && m_minus_replays_window->isVisible();
 }
 
 void MainWindow::ArrangeMinusReplayWindows()
 {
-  if (!m_minus_replays_window || !m_minus_replays_window->isVisible() ||
-      m_render_widget->isFullScreen())
-  {
+  if (!IsMinusReplaysWindowVisible() || m_render_widget->isFullScreen())
     return;
-  }
 
   m_original_render_widget_geometry = m_render_widget_geometry;
   // The game's window was only just opened. On some systems, its place isn't known yet.
@@ -2372,6 +2379,9 @@ void MainWindow::ArrangeMinusReplayWindows()
 
 void MainWindow::OnMinusReplayRangeEnded()
 {
+  // Without that window, nothing would say why the game is paused. Just play the rest.
+  if (!IsMinusReplaysWindowVisible())
+    return;
   // Someone may have picked another moment since. Pausing instead of stopping keeps the save points
   // for the next moment, and it's also possible to unpause and watch the rest of the match.
   if (MinusReplay::GetPlaybackStatus().has_ended && Core::IsRunning(m_system))

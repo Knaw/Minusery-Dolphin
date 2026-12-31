@@ -26,6 +26,9 @@
 #include <QToolTip>
 #include <QVBoxLayout>
 
+#include "Core/Core.h"
+#include "Core/System.h"
+
 #include "DolphinQt/QtUtils/NonDefaultQPushButton.h"
 
 using MinusReplay::Moment;
@@ -810,6 +813,11 @@ void MinusReplayMoments::SetCanBeCompact(bool can_be_compact)
   m_compact_button->setVisible(can_be_compact);
 }
 
+void MinusReplayMoments::SetCanLoop(bool can_loop)
+{
+  MinusReplay::SetLoop(can_loop && m_loop->isChecked());
+}
+
 void MinusReplayMoments::Watch()
 {
   const QList<QTableWidgetItem*> items = m_table->selectedItems();
@@ -834,7 +842,9 @@ void MinusReplayMoments::Step(int step)
 void MinusReplayMoments::SetStatus(const MinusReplay::PlaybackStatus* status)
 {
   m_timeline->SetPlayhead(status ? status->frame : std::nullopt);
-  m_has_ended = status && status->has_ended;
+  // The game may also play on after the moment.
+  const bool is_paused = Core::GetState(Core::System::GetInstance()) == Core::State::Paused;
+  m_has_ended = status && status->has_ended && !status->is_match_over && is_paused;
   QString text;
   if (status && status->is_seeking && status->frame)
   {
@@ -845,9 +855,17 @@ void MinusReplayMoments::SetStatus(const MinusReplay::PlaybackStatus* status)
   {
     text = tr("Starting the match...");
   }
-  else if (status && status->has_ended && !m_loop->isChecked())
+  else if (status && status->is_match_over)
+  {
+    text = tr("The match is over");
+  }
+  else if (m_has_ended && !m_loop->isChecked())
   {
     text = tr("Paused at the end of the moment");
+  }
+  else if (status && !status->range.last_frame)
+  {
+    text = tr("Playing the whole match");
   }
   else if (const QList<QTableWidgetItem*> items = m_table->selectedItems();
            m_is_compact && !items.empty())

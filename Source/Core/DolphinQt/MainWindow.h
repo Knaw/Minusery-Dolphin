@@ -201,6 +201,7 @@ private:
   void ShowCheatsManager();
   void PlayMinusReplay(const QString& path, const MinusReplay::PlaybackRange& range);
   void OnMinusReplayEnded();
+  bool IsMinusReplaysWindowVisible() const;
   void OnMinusReplayRangeEnded();
   void ArrangeMinusReplayWindows();
   void ShowRiivolutionBootWidget(const UICommon::GameFile& game);

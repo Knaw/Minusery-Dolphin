@@ -617,8 +617,10 @@ TEST_F(MinusReplayHookTest, RecordAndPlayBack)
   HookRecordingStop(m_guard);
   for (int i = 0; i < 200; ++i)
     Step(0);
-  HookMatchExit(m_guard);
+  // Once when the match is over, and once when the game leaves it.
   EXPECT_EQ(m_ended_count, 1);
+  HookMatchExit(m_guard);
+  EXPECT_EQ(m_ended_count, 2);
   EXPECT_EQ(m_memory.Read_U8(RULES + 5), 9);
 
   // Playing a replay doesn't make another replay.
@@ -820,15 +822,24 @@ TEST_F(MinusReplayHookTest, JumpToMoments)
   EXPECT_EQ(m_load_count, 5);
   play_to(FRAME_COUNT - 1);
   HookRecordingStop(m_guard);
-  for (int i = 0; i < 10; ++i)
+  EXPECT_FALSE(GetPlaybackStatus().is_match_over);
+  for (int i = 0; i < 100; ++i)
     Step(0);
+  EXPECT_EQ(m_ended_count, 1);
+  EXPECT_TRUE(GetPlaybackStatus().is_match_over);
   EXPECT_TRUE(JumpTo(m_system, path, {}));
+  EXPECT_FALSE(GetPlaybackStatus().is_match_over);
   seek();
   expect_at(0);
   play_to(FRAME_COUNT - 1);
   HookRecordingStop(m_guard);
+  for (int i = 0; i < 100; ++i)
+    Step(0);
+  EXPECT_EQ(m_ended_count, 2);
+  // The game goes on after the end of the match.
   HookMatchExit(m_guard);
-  EXPECT_EQ(m_ended_count, 1);
+  EXPECT_EQ(m_ended_count, 3);
+  EXPECT_FALSE(GetPlaybackStatus().is_match_over);
   EXPECT_EQ(range_ended_count, 1);
   EXPECT_EQ(m_save_count, 3);
 

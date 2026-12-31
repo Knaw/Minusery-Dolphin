@@ -16,6 +16,7 @@
 #include <QFileInfo>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QHideEvent>
 #include <QLabel>
 #include <QLineEdit>
 #include <QLocale>
@@ -164,7 +165,7 @@ MinusReplaysWindow::MinusReplaysWindow(QWidget* parent) : QDialog(parent)
   connect(m_moments, &MinusReplayMoments::WatchMoment, this,
           [this](const MinusReplay::PlaybackRange& range) {
             if (!m_moments_path.isEmpty())
-              emit PlayReplay(m_moments_path, range);
+              Play(m_moments_path, range);
           });
 
   connect(m_moments, &MinusReplayMoments::CompactChanged, this, &MinusReplaysWindow::SetCompact);
@@ -178,6 +179,7 @@ void MinusReplaysWindow::showEvent(QShowEvent* event)
 {
   QDialog::showEvent(event);
   m_status_timer->start();
+  m_moments->SetCanLoop(true);
   Reload();
   PrepareGraphics();
 }
@@ -186,6 +188,9 @@ void MinusReplaysWindow::hideEvent(QHideEvent* event)
 {
   QDialog::hideEvent(event);
   m_status_timer->stop();
+  // There would be no way to stop it. Being minimized is spontaneous.
+  if (!event->spontaneous())
+    m_moments->SetCanLoop(false);
   if (Core::IsUninitialized(Core::System::GetInstance()))
     g_video_backend->EndPrewarm();
 }
@@ -320,7 +325,15 @@ void MinusReplaysWindow::PlaySelected()
 {
   const QString path = GetSelectedPath();
   if (!path.isEmpty())
-    emit PlayReplay(path, {});
+    Play(path, {});
+}
+
+void MinusReplaysWindow::Play(const QString& path, const MinusReplay::PlaybackRange& range)
+{
+  // Make room for the game again if someone opened the lists to choose this.
+  if (m_is_attached)
+    SetCompact(true);
+  emit PlayReplay(path, range);
 }
 
 void MinusReplaysWindow::SetCompact(bool compact)

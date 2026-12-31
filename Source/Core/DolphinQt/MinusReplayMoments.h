@@ -101,6 +101,8 @@ public:
   void SetCompact(bool compact);
   // Whether there's a button to switch between the two.
   void SetCanBeCompact(bool can_be_compact);
+  // Whether moments start over if that's turned on.
+  void SetCanLoop(bool can_loop);
 
 signals:
   void WatchMoment(const MinusReplay::PlaybackRange& range);
