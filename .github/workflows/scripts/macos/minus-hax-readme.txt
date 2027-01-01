@@ -29,8 +29,9 @@ Brawl Minus starts with a black screen and without sound until the character
 select screen is ready. That's the fast start, which skips the opening screen.
 
 Every match is recorded. Tools > Brawl Minus Replays plays them again and lists
-the best moments of each one. During a replay, the players' controllers are shown
-over the game. "Show Inputs" in the same window turns them off.
+the best moments of each one, with famous combos such as the Ken Combo by name.
+During a replay, the players' controllers are shown over the game. "Show Inputs"
+in the same window turns them off.
 
 If a game misbehaves on Apple silicon: select the app, choose File > Get Info,
 turn on "Open using Rosetta", and try again.
