@@ -9,6 +9,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "Common/CommonTypes.h"
@@ -22,8 +23,16 @@ namespace MinusReplay
 constexpr u16 ACTION_KO = 0xBD;
 constexpr u16 ACTION_RESPAWN = 0xBE;
 
-// One player's states on every frame. Followers, such as the second Ice Climber, are left out.
+// One fighter's states on every frame.
 using Track = std::vector<std::optional<FighterState>>;
+
+struct PlayerTracks
+{
+  u8 player = 0;
+  Track track;
+  // The player's second fighter, for instance the other Ice Climber. Only as an attacker.
+  Track follower;
+};
 
 // Where people stood during the match.
 struct Bounds
@@ -34,8 +43,8 @@ struct Bounds
   float top = std::numeric_limits<float>::lowest();
 };
 
-// One or more of these bits. A replay doesn't say which aerial or throw someone used. If the
-// controller doesn't tell either, all of those that are possible are set.
+// One or more of these bits. Replays from before version 1.3.0 don't say which aerial or throw
+// someone used. If the controller doesn't tell either, all of those that are possible are set.
 enum Move : u32
 {
   Jab = 1 << 0,
@@ -80,6 +89,9 @@ struct MoveHit
   };
 
   Link link = Link::None;
+  // Who did it, as an index in the list of players. Empty if nobody did, for instance because it
+  // was the stage, or if the replay doesn't say.
+  std::optional<size_t> attacker;
   u32 first_frame = 0;
   u32 last_frame = 0;
   u32 moves = AnyMove;
@@ -101,9 +113,13 @@ struct MoveHit
   bool is_double_ko = false;
 };
 
-// attacker is the only other player, or null if there are more.
-std::vector<MoveHit> FindHits(const Replay& replay, const Track& track, const Track* attacker,
-                              const Bounds& bounds);
+// The moves that hit one of the players, from an index in the list.
+std::vector<MoveHit> FindHits(const Replay& replay, std::span<const PlayerTracks> players,
+                              size_t victim, const Bounds& bounds);
+
+// Only what one attacker did, and the indices of these hits.
+std::pair<std::vector<MoveHit>, std::vector<size_t>> GetHitsBy(std::span<const MoveHit> hits,
+                                                               size_t attacker);
 
 struct FamousChain
 {
@@ -151,7 +167,8 @@ struct ChainMatch
   bool IsBetterThan(const ChainMatch& other) const;
 };
 
-// Every chain at every hit that it can start with. character is who attacks.
+// Every chain at every hit that it can start with. character is who attacks, and hits are only the
+// attacker's.
 std::vector<ChainMatch> FindChains(std::span<const MoveHit> hits, u8 character);
 
 // For instance "fair > dair ~ up B".

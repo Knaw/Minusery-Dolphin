@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include <fmt/format.h>
 #include <gtest/gtest.h>
 
 #include "Common/CommonTypes.h"
@@ -84,6 +85,11 @@ Frame MakeFrame(u32 number)
                   {2, true, 0x31, 2, 0x12, 5.0f, 0.0f, -1.0f, 0.0f}};
   frame.after = frame.before;
   frame.after[0].x = static_cast<float>(number) / 3;
+  frame.after[0].animation = 0x63;
+  frame.after[0].animation_frame = number % 40 + 0.5f;
+  frame.after[2].hit_source = HitSource::Projectile;
+  frame.after[2].hit_by = 2;
+  frame.after[2].is_hit_by_follower = true;
   return frame;
 }
 
@@ -272,6 +278,48 @@ TEST_F(MinusReplayTest, Damaged)
   ASSERT_TRUE(File::WriteStringToFile(m_path, "This is something else entirely."));
   EXPECT_EQ(ReadReplay(m_path).second, ReadError::NotAReplay);
   EXPECT_EQ(ReadReplay(m_directory + "/missing.bmslp").second, ReadError::CantOpen);
+}
+
+// Before version 1.3.0, the events about fighters were shorter.
+TEST_F(MinusReplayTest, WithoutMovesAndAttackers)
+{
+  WriteReplay(20);
+  std::string data;
+  ASSERT_TRUE(File::ReadFileToString(m_path, data));
+  constexpr size_t RAW = 15;
+  constexpr size_t NEW_FIELDS_SIZE = 9;
+  const auto byte = [&data](size_t i) { return static_cast<u8>(data[i]); };
+  std::array<u32, 256> sizes{};
+  const size_t start = RAW + 1 + byte(RAW + 1);
+  for (size_t i = RAW + 2; i < start; i += 3)
+  {
+    sizes[byte(i)] = byte(i + 1) << 8 | byte(i + 2);
+    if (data[i] == 0x38)
+      data[i + 2] -= NEW_FIELDS_SIZE;
+  }
+  // The length of 0 is for a recording that was interrupted.
+  std::string old = data.substr(0, start);
+  std::fill_n(old.begin() + 11, 4, '\0');
+  for (size_t i = start; sizes[byte(i)] != 0; i += 1 + sizes[byte(i)])
+    old += data.substr(i, 1 + sizes[byte(i)] - (data[i] == 0x38 ? NEW_FIELDS_SIZE : 0));
+  ASSERT_TRUE(File::WriteStringToFile(m_path, old));
+
+  const auto [replay, error] = ReadReplay(m_path);
+  ASSERT_TRUE(replay);
+  ASSERT_EQ(replay->frames.size(), 20u);
+  for (u32 i = 0; i < 20; ++i)
+  {
+    Frame expected = MakeFrame(i);
+    for (FighterState& state : expected.after)
+    {
+      state.animation = NO_ANIMATION;
+      state.animation_frame = 0;
+      state.hit_source = HitSource::Unknown;
+      state.hit_by = NO_PLAYER;
+      state.is_hit_by_follower = false;
+    }
+    ExpectEqual(replay->frames[i], expected);
+  }
 }
 
 TEST_F(MinusReplayTest, NewerVersion)
@@ -580,6 +628,75 @@ TEST_F(MinusReplayHookTest, RecordAndPlayBack)
 }
 
 // The first version saved the match settings before the game had numbered the players.
+TEST_F(MinusReplayHookTest, MovesAndAttackers)
+{
+  // A second player who has two fighters.
+  constexpr u32 SIZE = 0x244;
+  W32(FIGHTERS + 0x1004, 3);
+  const auto get_modules = [](u32 i) { return ENTRIES + 0x10000 * (i + 1); };
+  const std::array<u32, 3> ids{0x100, 0x501, 0x302};
+  for (u32 i = 0; i < 3; ++i)
+  {
+    const u32 entry = ENTRIES + i * SIZE;
+    const u32 data = get_modules(i);
+    W32(entry + 0x4, ids[i]);
+    W32(entry + 0x28, ENTRIES + 0x1000);
+    W32(entry + 0x34, data);
+    W32(entry + 0x58, i == 0 ? 0 : 1);
+    W32(data + 0x60, data + 0x1000);
+    W32(data + 0x10D8, data + 0x2000);
+    W32(data + 0x2008, data + 0x3000);
+    W32(data + 0x200C, POSTURE);
+    W32(data + 0x2038, data + 0x4000);
+    W32(data + 0x2070, data + 0x5000);
+    W32(data + 0x3040, std::bit_cast<u32>(12.5f + i));
+    W32(data + 0x3058, 0x62 + i);
+  }
+  const auto set_attacker = [&](u32 fighter, u32 source, u32 entry_id) {
+    W32(get_modules(fighter) + 0x4064 + 0x8, source);
+    W32(get_modules(fighter) + 0x4064 + 0x20, entry_id);
+  };
+
+  // Each frame is complete when the next one starts.
+  StartMatch(0x1234);
+  Step(0);
+  // Nothing so far, a projectile of the follower, and the stage.
+  set_attacker(0, 0xFFFFFFFF, 0xFFFFFFFF);
+  set_attacker(1, 2, 0x302);
+  set_attacker(2, 3, 0xFFFFFFFF);
+  Step(0);
+  // A hit by the second player, something that can't be right, and someone who's gone.
+  set_attacker(0, 0, 0x501);
+  set_attacker(1, 77, 0x100);
+  set_attacker(2, 0, 0x402);
+  Step(0);
+  HookRecordingStop(m_guard);
+
+  const std::vector<std::string> files =
+      Common::DoFileSearch(GetReplayDirectory(), FILE_EXTENSION);
+  ASSERT_EQ(files.size(), 1u);
+  const auto [replay, error] = ReadReplay(files[0]);
+  ASSERT_TRUE(replay);
+  ASSERT_GE(replay->frames.size(), 2u);
+  const auto expect_hit = [&](size_t frame, size_t fighter, HitSource source, u8 player,
+                              bool is_follower) {
+    SCOPED_TRACE(fmt::format("frame {}, fighter {}", frame, fighter));
+    ASSERT_EQ(replay->frames[frame].after.size(), 3u);
+    const FighterState& state = replay->frames[frame].after[fighter];
+    EXPECT_EQ(state.animation, 0x62 + fighter);
+    EXPECT_EQ(state.animation_frame, 12.5f + fighter);
+    EXPECT_EQ(state.hit_source, source);
+    EXPECT_EQ(state.hit_by, player);
+    EXPECT_EQ(state.is_hit_by_follower, is_follower);
+  };
+  expect_hit(0, 0, HitSource::None, NO_PLAYER, false);
+  expect_hit(0, 1, HitSource::Projectile, 1, true);
+  expect_hit(0, 2, HitSource::Stage, NO_PLAYER, false);
+  expect_hit(1, 0, HitSource::Fighter, 1, false);
+  expect_hit(1, 1, HitSource::Unknown, NO_PLAYER, false);
+  expect_hit(1, 2, HitSource::Unknown, NO_PLAYER, false);
+}
+
 TEST_F(MinusReplayHookTest, StartImmediately)
 {
   constexpr u32 STARTUP_SCENE = 0x80173000;
@@ -1440,4 +1557,255 @@ TEST(MinusReplayMomentsTest, WomboCombo)
   moments = FindMoments(replay);
   ASSERT_EQ(moments.size(), 1u);
   EXPECT_EQ(moments[0].chain, "");
+}
+
+namespace
+{
+constexpr u16 NAIR_ANIMATION = 0x62;
+constexpr u16 FAIR_ANIMATION = 0x63;
+constexpr u16 UAIR_ANIMATION = 0x65;
+constexpr u16 DAIR_ANIMATION = 0x66;
+constexpr u16 DOWN_THROW_ANIMATION = 0x75;
+
+// Like MakeMatch, but as a recording since version 1.3.0, and without humans. after[i] is player i.
+Replay MakeNewMatch(u8 player_count)
+{
+  Replay replay = MakeMatch();
+  u8* const players = &replay.start.match_settings[PLAYERS_OFFSET];
+  for (u8 i = 0; i < player_count; ++i)
+  {
+    players[i * PLAYER_SIZE] = 0x41;
+    players[i * PLAYER_SIZE + 1] = 1;
+    players[i * PLAYER_SIZE + 0xB] = i;
+  }
+  for (Frame& frame : replay.frames)
+  {
+    frame.after.clear();
+    for (u8 i = 0; i < player_count; ++i)
+    {
+      FighterState& state = frame.after.emplace_back();
+      state = {i, false, 0x30, 3, STANDING, i * 20.0f, 0.0f, 1.0f, 0.0f};
+      state.animation = 0;
+      state.hit_source = HitSource::None;
+    }
+  }
+  return replay;
+}
+
+struct NewMove
+{
+  u16 action;
+  u16 animation = 0;
+};
+
+void UseMove(Replay* replay, size_t fighter, u32 frame, const NewMove& move)
+{
+  for (u32 i = frame; i < frame + 10; ++i)
+  {
+    FighterState& state = replay->frames[i].after[fighter];
+    state.action = move.action;
+    state.animation = move.animation;
+    state.animation_frame = static_cast<float>(i - frame);
+  }
+}
+
+void HitBy(Replay* replay, size_t fighter, u32 frame, u8 attacker, HitSource source, float damage)
+{
+  Hit(replay, fighter, frame, damage, 28);
+  // Here, the game only says it a frame later.
+  for (u32 i = frame + 1; i < replay->frames.size(); ++i)
+  {
+    replay->frames[i].after[fighter].hit_source = source;
+    replay->frames[i].after[fighter].hit_by = attacker;
+  }
+}
+
+void NewAttack(Replay* replay, size_t attacker, size_t fighter, u32 frame, const NewMove& move,
+               float damage)
+{
+  UseMove(replay, attacker, frame, move);
+  HitBy(replay, fighter, frame + ATTACK_STARTUP, static_cast<u8>(attacker), HitSource::Fighter,
+        damage);
+}
+}  // namespace
+
+TEST(MinusReplayMomentsTest, ExactMoves)
+{
+  // Computer players don't press anything, but the animation says which aerial it is.
+  Replay replay = MakeNewMatch(2);
+  replay.start.match_settings[PLAYERS_OFFSET] = 0x13;
+  NewAttack(&replay, 0, 1, 1000, {0x33, FAIR_ANIMATION}, 10);
+  NewAttack(&replay, 0, 1, 1030, {0x33, DAIR_ANIMATION}, 10);
+  KnockOut(&replay, 1, 1080, 0, -10);
+  std::vector<Moment> moments = FindMoments(replay);
+  ASSERT_EQ(moments.size(), 1u);
+  EXPECT_EQ(moments[0].chain, "Ken Combo");
+  EXPECT_EQ(moments[0].chain_moves, "fair > dair");
+
+  // The same move again, without anything in between.
+  replay = MakeNewMatch(2);
+  replay.start.match_settings[PLAYERS_OFFSET] = 0x06;
+  for (const u32 frame : {1000, 1010, 1020})
+    NewAttack(&replay, 0, 1, frame, {0x28, 0x54}, 5);
+  NewAttack(&replay, 0, 1, 1030, {0x33, UAIR_ANIMATION}, 5);
+  moments = FindMoments(replay);
+  ASSERT_EQ(moments.size(), 1u);
+  EXPECT_EQ(moments[0].chain, "Kirby's up tilts");
+  EXPECT_EQ(moments[0].chain_moves, "utilt > utilt > utilt > uair");
+}
+
+TEST(MinusReplayMomentsTest, AttackersInLargerMatches)
+{
+  Replay replay = MakeNewMatch(4);
+  replay.start.match_settings[PLAYERS_OFFSET + 2 * PLAYER_SIZE] = 0x1C;
+  for (Frame& frame : replay.frames)
+    frame.after[2].damage = 130;
+  // Player 2 hits in between, and player 1 attacks nobody.
+  NewAttack(&replay, 2, 3, 1000, {0x3C, DOWN_THROW_ANIMATION}, 10);
+  NewAttack(&replay, 1, 3, 1015, {0x24}, 2);
+  UseMove(&replay, 0, 1020, {0x29});
+  NewAttack(&replay, 2, 3, 1030, {0x33, UAIR_ANIMATION}, 10);
+  KnockOut(&replay, 3, 1080, 0, 10);
+  // A combo by one player, and one by two.
+  NewAttack(&replay, 0, 1, 2000, {0x29}, 15);
+  NewAttack(&replay, 0, 1, 2030, {0x2C}, 15);
+  NewAttack(&replay, 0, 1, 2500, {0x29}, 15);
+  NewAttack(&replay, 2, 1, 2530, {0x2C}, 15);
+  std::vector<Moment> moments = FindMoments(replay);
+  ASSERT_EQ(moments.size(), 3u);
+  EXPECT_EQ(moments[0].kind, MomentKind::Clutch);
+  EXPECT_EQ(moments[0].player, 3);
+  EXPECT_EQ(moments[0].other_player, 2);
+  EXPECT_EQ(moments[0].chain, "Hoo-Hah");
+  EXPECT_EQ(moments[0].chain_moves, "dthrow > uair");
+  EXPECT_EQ(moments[0].combo_hits, 3u);
+  EXPECT_EQ(moments[1].other_player, 0);
+  EXPECT_FALSE(moments[2].other_player.has_value());
+
+  // Without the new fields, all of that is unknown.
+  for (Frame& frame : replay.frames)
+  {
+    for (FighterState& state : frame.after)
+    {
+      state.animation = NO_ANIMATION;
+      state.hit_source = HitSource::Unknown;
+      state.hit_by = NO_PLAYER;
+    }
+  }
+  moments = FindMoments(replay);
+  ASSERT_EQ(moments.size(), 3u);
+  for (const Moment& moment : moments)
+  {
+    EXPECT_FALSE(moment.other_player.has_value());
+    EXPECT_EQ(moment.chain, "");
+  }
+}
+
+TEST(MinusReplayMomentsTest, HitSources)
+{
+  // A projectile hits while its owner does something else.
+  Replay replay = MakeNewMatch(3);
+  UseMove(&replay, 0, 1000, {0x112});
+  UseMove(&replay, 0, 1030, {0x33, NAIR_ANIMATION});
+  HitBy(&replay, 1, 1035, 0, HitSource::Projectile, 10);
+  NewAttack(&replay, 0, 1, 1045, {0x3C, DOWN_THROW_ANIMATION}, 10);
+  NewAttack(&replay, 0, 1, 1070, {0x3C, DOWN_THROW_ANIMATION}, 10);
+  NewAttack(&replay, 0, 1, 1095, {0x3C, DOWN_THROW_ANIMATION}, 10);
+  // An item could be anything.
+  HitBy(&replay, 1, 1120, 0, HitSource::Item, 10);
+  KnockOut(&replay, 1, 1160);
+  std::vector<Moment> moments = FindMoments(replay);
+  ASSERT_EQ(moments.size(), 1u);
+  EXPECT_EQ(moments[0].chain, "Zero to death");
+  EXPECT_EQ(moments[0].chain_moves, "B > dthrow > dthrow > dthrow > ?");
+
+  // The stage is nobody's move, but player 1 caused it.
+  replay = MakeNewMatch(2);
+  NewAttack(&replay, 0, 1, 1000, {0x29}, 10);
+  HitBy(&replay, 1, 1030, NO_PLAYER, HitSource::Stage, 10);
+  KnockOut(&replay, 1, 1070);
+  moments = FindMoments(replay);
+  ASSERT_EQ(moments.size(), 1u);
+  EXPECT_EQ(moments[0].kind, MomentKind::KO);
+  EXPECT_EQ(moments[0].other_player, 0);
+
+  // Only the stage.
+  replay = MakeNewMatch(2);
+  HitBy(&replay, 1, 1030, NO_PLAYER, HitSource::Stage, 10);
+  KnockOut(&replay, 1, 1070);
+  moments = FindMoments(replay);
+  ASSERT_EQ(moments.size(), 1u);
+  EXPECT_EQ(moments[0].kind, MomentKind::KO);
+  EXPECT_FALSE(moments[0].other_player.has_value());
+
+  // Their own bomb.
+  replay = MakeNewMatch(2);
+  HitBy(&replay, 1, 1030, 1, HitSource::Item, 10);
+  KnockOut(&replay, 1, 1070);
+  moments = FindMoments(replay);
+  ASSERT_EQ(moments.size(), 1u);
+  EXPECT_EQ(moments[0].kind, MomentKind::SelfDestruct);
+}
+
+TEST(MinusReplayMomentsTest, FootstoolInLargerMatch)
+{
+  Replay replay = MakeNewMatch(3);
+  NewAttack(&replay, 2, 0, 1000, {0x29}, 5);
+  for (u32 i = 1030; i < 1060; ++i)
+  {
+    replay.frames[i].after[2].action = 0x6D;
+    replay.frames[i].after[0].action = 0x70;
+  }
+  NewAttack(&replay, 2, 0, 1055, {0x33, DAIR_ANIMATION}, 5);
+  const std::vector<Moment> moments = FindMoments(replay);
+  ASSERT_EQ(moments.size(), 1u);
+  EXPECT_EQ(moments[0].chain, "Footstool combo");
+  EXPECT_EQ(moments[0].chain_moves, "dtilt > footstool > dair");
+  EXPECT_EQ(moments[0].other_player, 2);
+}
+
+TEST(MinusReplayMomentsTest, Teams)
+{
+  const auto make_match = [](size_t second_attacker) {
+    Replay replay = MakeNewMatch(3);
+    // Players 1 and 2 against player 3.
+    replay.start.match_settings[PLAYERS_OFFSET + PLAYER_SIZE + 0xB] = 0;
+    NewAttack(&replay, 0, 2, 1000, {0x29}, 40);
+    NewAttack(&replay, second_attacker, 2, 1030, {0x2C}, 40);
+    KnockOut(&replay, 2, 1080);
+    return replay;
+  };
+  std::vector<Moment> moments = FindMoments(make_match(1));
+  ASSERT_EQ(moments.size(), 1u);
+  EXPECT_EQ(moments[0].chain, "Wombo Combo");
+  EXPECT_EQ(moments[0].other_player, 1);
+  // Nobody helped.
+  moments = FindMoments(make_match(0));
+  ASSERT_EQ(moments.size(), 1u);
+  EXPECT_EQ(moments[0].chain, "");
+}
+
+TEST(MinusReplayMomentsTest, ComebackInLargerMatch)
+{
+  const auto make_match = [](bool has_other_opponent) {
+    Replay replay = MakeNewMatch(3);
+    for (const u32 frame : {300, 700})
+      KnockOut(&replay, 0, frame);
+    for (Frame& frame : replay.frames)
+      frame.after[1].stocks = has_other_opponent ? 1 : 0;
+    for (const u32 frame : {1200, 1800, 2400})
+    {
+      NewAttack(&replay, 0, 2, frame - 40, {0x29}, 50);
+      KnockOut(&replay, 2, frame);
+    }
+    return replay;
+  };
+  std::vector<Moment> moments = FindMoments(make_match(false));
+  ASSERT_EQ(moments.size(), 5u);
+  EXPECT_EQ(moments[3].kind, MomentKind::KO);
+  EXPECT_EQ(moments[4].kind, MomentKind::Comeback);
+  // The match isn't over.
+  moments = FindMoments(make_match(true));
+  ASSERT_EQ(moments.size(), 5u);
+  EXPECT_EQ(moments[4].kind, MomentKind::KO);
 }

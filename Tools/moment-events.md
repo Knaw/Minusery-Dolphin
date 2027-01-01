@@ -30,7 +30,8 @@ Write each one in your own words, like this. Only the title and "What happens" a
 | Close call | A fighter gets far off the stage and makes it back. | They were further away, or had more damage |
 | Self-destruct | A fighter is KO'd without being hit in the 5 seconds before it. | It was their last stock |
 
-\* Only in matches with two fighters, because replays don't say who hit whom.
+\* With three or four fighters, these need a recording made with version 1.3.0 or newer, because older ones don't say who
+hit whom. See "Older recordings" below. In a comeback, a team counts together, and only the last KO of the match can be one.
 
 ## Action chains
 
@@ -55,20 +56,20 @@ moments, the name of the combo replaces "KO" or "Combo", and "Famous combos" sho
   "KO" or "Combo", so nothing is listed twice.
 - **More exciting when**, for all of them: it ends in a KO, does more damage, has more hits, starts at a lower damage, or
   happens off the stage. A chain with a name gets a bonus.
+- All hits of a chain have to be by the same player. What others do in between doesn't matter.
 
-The last column says who it can find them for:
+Recordings since version 1.3.0 store the exact move and who did it, so chains are found for humans and CPUs, with two, three
+or four fighters. The last column says what older recordings have:
 
-- **Everyone**: humans and CPUs.
-- **Humans**: recordings store "an aerial" or "a throw", not which one. The direction that the player pressed says which,
-  and recordings don't have that for CPUs. Recording the exact move would lift that limit.
-- **Unproven**: none of our recordings has an example yet, and part of it is a guess. If you do one and it isn't found,
-  tell Claude the replay and the time.
-
-All of them need a match with two fighters, except where it says otherwise.
+- **Everyone**: humans and CPUs, in matches with two fighters.
+- **Humans**: the same, but only for humans. Older recordings store "an aerial" or "a throw", not which one. The direction that
+  the player pressed says which, and recordings don't have that for CPUs.
+- **Unproven**: none of our recordings has an example yet, and part of it is a guess, also in new recordings. If you do one
+  and it isn't found, tell Claude the replay and the time.
 
 ### Any fighter
 
-| Event | Chain | Also has to be true | Where it comes from | Found for |
+| Event | Chain | Also has to be true | Where it comes from | In older recordings |
 | --- | --- | --- | --- | --- |
 | Zero to death | `any x3+ > KO` | The opponent had less than 10% before the first hit. | [Every game has them](https://www.ssbwiki.com/0-death). In Smash 64, every fighter does. | Everyone |
 | Chain grab | `throw x3+` | | Big in [Melee and Brawl](https://www.ssbwiki.com/Chaingrab): Sheik, Marth, King Dedede, Ice Climbers. Smash 4 removed it. | Everyone |
@@ -79,11 +80,11 @@ All of them need a match with two fighters, except where it says otherwise.
 | Tech chase | `any ~ any ~ any` | The opponent was on the ground, teching or rolling before each `~`. | [Melee](https://ssbwiki.com/Tech_chase) Captain Falcon and Sheik, Brawl Snake. | Everyone |
 | Jab lock | `jab / B / down B x2+ > any` | The opponent is lying on the ground during the first part. | [Resets](https://www.ssbwiki.com/Lock) in Melee, locks in Brawl, such as Falco's lasers. In Minus, Fox's Reflector does it. | Unproven |
 | Footstool combo | `any > footstool > any` | | [Brawl](https://www.ssbwiki.com/Footstool), then Greninja, Mewtwo and Peach in Smash 4. In Minus, Taunt does the footstool. | Unproven |
-| Wombo Combo | One opponent takes 75% or more without a chance to act, then `KO` | A match with teams. It doesn't matter who hits. | [Doubles at SCSA West Coast Circuit, 2008](https://www.ssbwiki.com/Wombo_Combo): SilentSpectre and Tang took Zhu from 0% to 77% in about 7 seconds. | Everyone |
+| Wombo Combo | One opponent takes 75% or more without a chance to act, then `KO` | A match with teams. It doesn't matter who hits, but one player alone isn't enough if the recording says who it was. | [Doubles at SCSA West Coast Circuit, 2008](https://www.ssbwiki.com/Wombo_Combo): SilentSpectre and Tang took Zhu from 0% to 77% in about 7 seconds. | Everyone |
 
 ### From Smash 64
 
-| Event | Fighter | Chain | Where it comes from | Found for |
+| Event | Fighter | Chain | Where it comes from | In older recordings |
 | --- | --- | --- | --- | --- |
 | Stairway to Heaven | Captain Falcon | `uair x2+ > up B > KO top` | His [standard way to KO](https://www.ssbwiki.com/Captain_Falcon_(SSB)), also called the Windmill. | Humans |
 | Falcon spike | Captain Falcon | `uair > dair > KO bottom` | [Ken's first version](https://www.ssbwiki.com/Ken_Combo) of the Ken Combo. In Minus, his down air always spikes. | Humans |
@@ -94,7 +95,7 @@ All of them need a match with two fighters, except where it says otherwise.
 
 ### From Melee
 
-| Event | Fighter | Chain | Where it comes from | Found for |
+| Event | Fighter | Chain | Where it comes from | In older recordings |
 | --- | --- | --- | --- | --- |
 | Ken Combo | Marth | `fair x1+ > dair > KO bottom` | [Ken Hoang](https://africa.espn.com/esports/story/_/id/18760579/the-origins-ken-combo), named around 2005. | Humans |
 | European Ken Combo | Marth | `fair x1+ > up B > KO` | The [PAL version's answer](https://www.ssbwiki.com/Ken_Combo), where the spike was weaker. | Humans |
@@ -112,7 +113,7 @@ All of them need a match with two fighters, except where it says otherwise.
 
 ### From Brawl
 
-| Event | Fighter | Chain | Where it comes from | Found for |
+| Event | Fighter | Chain | Where it comes from | In older recordings |
 | --- | --- | --- | --- | --- |
 | Rufio | Meta Knight | `uair x3+ > up B / B` | [Up airs into Shuttle Loop or Mach Tornado](https://ssbwiki.com/Rufio). In Minus, his down tilt starts it at any damage. | Humans |
 | Gonzo combo | Kirby | `fthrow > uair > utilt > bair` | [38% from one throw](https://www.ssbwiki.com/Combos). | Humans |
@@ -125,7 +126,7 @@ All of them need a match with two fighters, except where it says otherwise.
 
 ### From Smash 4 and Ultimate
 
-| Event | Fighter | Chain | Where it comes from | Found for |
+| Event | Fighter | Chain | Where it comes from | In older recordings |
 | --- | --- | --- | --- | --- |
 | Hoo-Hah | Diddy Kong | `dthrow > uair x1+ > KO` | [The crowd's shout](https://amp.knowyourmeme.com/memes/hoo-hah) in January 2015. A patch weakened it that April. | Humans |
 | Ding-Dong | Donkey Kong | `uthrow > uair > KO` | [Carry, throw, up air](https://kotaku.com/top-smash-player-lands-perfect-donkey-kong-combo-1794998703), here by Mew2King in 2017. Only a normal up throw counts for now, not one while carrying. | Unproven |
@@ -143,7 +144,7 @@ All of them need a match with two fighters, except where it says otherwise.
 
 - Wobbling, hand-offs and King Dedede's infinite: Minus took out the [Ice Climbers' endless throws and Dedede's chain
   throw](https://www.ssbwiki.com/Brawl-/Character_changes). "Chain grab" catches what's left.
-- Banana locks, turnips and bombs: recordings don't store items.
+- Banana locks, turnips and bombs: recordings say that an item hit, but not which one.
 - Fighters who aren't in Minus. If someone else does the same, Greninja's combos count as "Footstool combo", and Bayonetta's, Kazuya's and Steve's as
   "Zero to death".
 - Project M: no combo with a well sourced name and move order turned up. If you know some, add them above.
@@ -155,13 +156,19 @@ goes `up B ~ nair ~ dsmash > fair > KO`. The others were only tried with made-up
 ## What the tagger can see
 
 - On every frame, for every fighter: position, direction, damage, stocks, and what the fighter is doing (its action).
+- Since version 1.3.0, also the exact move (its animation, and how far along it is), who hit the fighter last, and
+  whether that was the other fighter directly, a projectile, an item or the stage.
 - Every stick and button that a human player used.
 - Characters, stage, rules, which items are on, and how long the match has been going.
 
-It can't see who hit whom, with which move, how hard a hit launched someone, or items and projectiles. With two fighters,
-the first two are worked out from what the attacker is doing, as in "Action chains". Any other event that
-needs one of these also needs a change to what replays record, and then it only works for matches recorded after that.
-An event like that stays under "New events", with a note on what it's waiting for.
+It can't see how hard a hit launched someone, which item or projectile hit, or where those are. Any other event that needs
+one of these also needs a change to what replays record, and then it only works for matches recorded after that. An event
+like that stays under "New events", with a note on what it's waiting for.
+
+### Older recordings
+
+Recordings from before version 1.3.0 (January 2, 2027) still open, and have the same moments as before. They don't say who
+hit whom, or with which move. With two fighters, both are worked out from what the attacker is doing.
 
 ## Notes for whoever makes the build
 
@@ -172,9 +179,12 @@ An event like that stays under "New events", with a note on what it's waiting fo
   adding or removing one is one line there and one here. The test `EveryFamousChain` does each of them once. Its count of
   chains has to change too. "Wombo Combo" is in `ReplayMoments.cpp`, because it isn't about moves.
 - `ReplayChains.cpp` also reads which move hit: the attacker's action says which kind it is, and for aerials and throws,
-  the input that the game got just before it says which one. Footstools are from a [list for
-  Brawl](https://smashboards.com/threads/more-complete-action-id-list.239768/) and haven't been seen in a recording.
-- A tilt that's repeated without any pause might count as one move, because recordings only show when the action changes.
+  the animation says which one. In older recordings, it's the input that the game got just before it. A projectile counts as
+  the attacker's last special, and an item as an unknown move.
+- The numbers for footstools, Flame Choke and the animations, and the places in the game's memory for the new fields, are from
+  [BrawlHeaders](https://github.com/Sammi-Husky/BrawlHeaders). They haven't been seen in a real match yet. If the game says
+  something that makes no sense, it's recorded as unknown, and the moments are found as in older recordings.
+- A tilt that's repeated without any pause counts as one move in older recordings.
 - Give each new event a test, and try it on real replays.
 - Move the finished event to the table in the same commit. If something is unclear, leave it under "New events", write
   the question below it, and ask.

@@ -33,7 +33,7 @@ constexpr u16 GAME_START_SIZE = 4 + 4 + MATCH_SETTINGS_SIZE + RULES_SIZE + 2 + 2
 constexpr u16 GAME_MEMORY_SIZE = 1 + 4 + 2 + MEMORY_BLOCK_SIZE;
 constexpr u16 FRAME_START_SIZE = 4 + 4 + 4 + 1;
 constexpr u16 PRE_FRAME_SIZE = 4 + 1 + 1 + 2 + 4 + 4 + 4 + 4 + 8;
-constexpr u16 POST_FRAME_SIZE = 4 + 1 + 1 + 1 + 1 + 2 + 4 + 4 + 4 + 4;
+constexpr u16 POST_FRAME_SIZE = 4 + 1 + 1 + 1 + 1 + 2 + 4 + 4 + 4 + 4 + 2 + 4 + 1 + 1 + 1;
 constexpr u16 SYNC_COMMAND_SIZE = 4 + 1 + 2;
 constexpr u16 FRAME_BOOKEND_SIZE = 4 + 4;
 constexpr u16 FRAME_MEMORY_SIZE = 4 + 1 + 4 + 2 + MAX_FRAME_MEMORY_SIZE;
@@ -149,6 +149,9 @@ public:
     std::fill(out.begin() + size, out.end(), u8{0});
     m_data = m_data.subspan(size);
   }
+
+  // The rest would be fields that the file's version doesn't have.
+  bool IsAtEnd() const { return m_data.empty(); }
 
 private:
   std::span<const u8> m_data;
@@ -509,6 +512,11 @@ void Writer::WriteFrame(const Frame& frame)
     writer.Put(fighter.y);
     writer.Put(fighter.facing);
     writer.Put(fighter.damage);
+    writer.Put(fighter.animation);
+    writer.Put(fighter.animation_frame);
+    writer.Put(fighter.hit_source);
+    writer.Put(fighter.hit_by);
+    writer.Put(static_cast<u8>(fighter.is_hit_by_follower));
   }
 
   writer.Put(Command::FrameBookend);
@@ -710,6 +718,13 @@ std::pair<std::optional<Replay>, ReadError> ReadReplay(const std::string& path)
       state.y = reader.Get<float>();
       state.facing = reader.Get<float>();
       state.damage = reader.Get<float>();
+      if (reader.IsAtEnd())
+        break;
+      state.animation = reader.Get<u16>();
+      state.animation_frame = reader.Get<float>();
+      state.hit_source = static_cast<HitSource>(reader.Get<u8>());
+      state.hit_by = reader.Get<u8>();
+      state.is_hit_by_follower = reader.Get<u8>() != 0;
       break;
     }
     case Command::FrameBookend:

@@ -101,10 +101,11 @@ std::vector<KO> FindKOs(const Track& track, const Bounds& bounds)
   return kos;
 }
 
-// Marks the last hit before each KO.
-void AssignKOs(std::vector<MoveHit>* hits, const std::vector<KO>& kos,
-               const std::vector<KO>& attacker_kos)
+// Marks the last hit before each KO of a player.
+void AssignKOs(std::vector<MoveHit>* hits, const std::vector<std::vector<KO>>& all_kos,
+               size_t player)
 {
+  const std::vector<KO>& kos = all_kos[player];
   for (size_t i = 0; i < hits->size(); ++i)
   {
     MoveHit& hit = (*hits)[i];
@@ -115,9 +116,11 @@ void AssignKOs(std::vector<MoveHit>* hits, const std::vector<KO>& kos,
         continue;
       hit.is_ko = true;
       hit.ko_side = ko.side;
-      hit.is_double_ko = std::ranges::any_of(attacker_kos, [&ko](const KO& other) {
-        return std::max(ko.frame, other.frame) - std::min(ko.frame, other.frame) <= DOUBLE_KO_TIME;
-      });
+      hit.is_double_ko =
+          hit.attacker && std::ranges::any_of(all_kos[*hit.attacker], [&ko](const KO& other) {
+            return std::max(ko.frame, other.frame) - std::min(ko.frame, other.frame) <=
+                   DOUBLE_KO_TIME;
+          });
       break;
     }
   }
@@ -149,12 +152,20 @@ void SetCombo(Moment* moment, std::span<const MoveHit> hits)
   }
 }
 
+// A chain and who did it. The indices are for all hits that the opponent took.
+struct AttackerChain : ChainMatch
+{
+  size_t attacker = 0;
+};
+
 // last is the last hit of the moment, which can be after the chain.
-void SetChain(Moment* moment, const ChainMatch& match, std::span<const MoveHit> hits, size_t last)
+void SetChain(Moment* moment, const AttackerChain& match, std::span<const MoveHit> hits,
+              size_t last)
 {
   const std::span<const MoveHit> chain = hits.subspan(match.first, match.last - match.first + 1);
   moment->chain = match.chain->name;
-  moment->chain_moves = GetMovesText(hits.subspan(match.first, last - match.first + 1));
+  moment->chain_moves = GetMovesText(
+      GetHitsBy(hits.subspan(match.first, last - match.first + 1), match.attacker).first);
   moment->score += match.chain->character != FamousChain::ANY_FIGHTER ? 15 : 10;
   if (match.chain->condition == FamousChain::Condition::FromZero)
     moment->score += 10;
@@ -186,6 +197,15 @@ u8 GetCharacter(const std::vector<PlayerInfo>& players, const FighterState& stat
 }
 
 // Without teams, everyone has a different team number.
+bool IsSameTeam(const std::vector<PlayerInfo>& players, u8 a, u8 b)
+{
+  const auto it_a = std::ranges::find(players, a, &PlayerInfo::index);
+  const auto it_b = std::ranges::find(players, b, &PlayerInfo::index);
+  return it_a != players.end() && it_b != players.end() && it_a->team == it_b->team &&
+         // There has to be someone to fight against.
+         std::ranges::count(players, it_a->team, &PlayerInfo::team) < std::ssize(players);
+}
+
 bool HasOpposingTeam(const std::vector<PlayerInfo>& players, u8 player)
 {
   const auto it = std::ranges::find(players, player, &PlayerInfo::index);
@@ -196,12 +216,12 @@ bool HasOpposingTeam(const std::vector<PlayerInfo>& players, u8 player)
 }
 
 // The stage's edges aren't in the replay, but the places where people stood come close.
-Bounds FindBounds(const std::vector<std::pair<u8, Track>>& tracks)
+Bounds FindBounds(std::span<const PlayerTracks> tracks)
 {
   Bounds bounds;
-  for (const auto& [player, track] : tracks)
+  for (const PlayerTracks& player : tracks)
   {
-    for (const auto& state : track)
+    for (const auto& state : player.track)
     {
       if (!state || !IsSafe(state->action))
         continue;
@@ -272,18 +292,64 @@ std::vector<Moment> FindCloseCalls(u8 player, const Track& track, const std::vec
   return moments;
 }
 
-// The most that a player was behind the other one before this frame. A stock counts for 100%.
-float GetDeficit(const Track& track, const Track& other, u32 end)
+// Who did all of the hits, apart from those by nobody. Empty if it was several players.
+std::optional<size_t> GetOnlyAttacker(std::span<const MoveHit> hits)
 {
+  std::optional<size_t> attacker;
+  for (const MoveHit& hit : hits)
+  {
+    if (!hit.attacker)
+      continue;
+    if (attacker && attacker != hit.attacker)
+      return std::nullopt;
+    attacker = hit.attacker;
+  }
+  return attacker;
+}
+
+// If this was the last stock of everyone who wasn't on the winner's side: the most that the winners
+// were behind the player before that. A stock counts for 100%.
+float GetComeback(const std::vector<PlayerInfo>& infos, std::span<const PlayerTracks> tracks,
+                  size_t winner, size_t loser, u32 end)
+{
+  enum class Group
+  {
+    Winners,
+    Losers,
+    Out,
+  };
+  std::vector<Group> groups;
+  for (size_t i = 0; i < tracks.size(); ++i)
+  {
+    if (i == winner || IsSameTeam(infos, tracks[i].player, tracks[winner].player))
+      groups.push_back(Group::Winners);
+    else if (i == loser || IsSameTeam(infos, tracks[i].player, tracks[loser].player))
+      groups.push_back(Group::Losers);
+    else
+      groups.push_back(Group::Out);
+    const auto& state = tracks[i].track[end];
+    if (i != loser && groups.back() != Group::Winners && state && state->stocks != 0)
+      return 0;
+  }
+  if (groups[loser] != Group::Losers)
+    return 0;
+
   float deficit = 0;
   for (u32 i = 0; i < end; ++i)
   {
-    if (!track[i] || !other[i])
+    if (!tracks[winner].track[i] || !tracks[loser].track[i])
       continue;
-    const auto get_health = [](const FighterState& state) {
-      return state.stocks * 100.0f - std::min(state.damage, 100.0f);
-    };
-    deficit = std::max(deficit, get_health(*other[i]) - get_health(*track[i]));
+    std::array<float, 2> health{};
+    for (size_t j = 0; j < tracks.size(); ++j)
+    {
+      const auto& state = tracks[j].track[i];
+      if (state && state->stocks != 0 && groups[j] != Group::Out)
+      {
+        health[groups[j] == Group::Winners ? 0 : 1] +=
+            state->stocks * 100.0f - std::min(state->damage, 100.0f);
+      }
+    }
+    deficit = std::max(deficit, health[1] - health[0]);
   }
   return deficit;
 }
@@ -299,67 +365,72 @@ std::vector<Moment> FindMoments(const Replay& replay)
   if (replay.frames.empty())
     return {};
 
-  std::vector<std::pair<u8, Track>> tracks;
+  std::vector<PlayerTracks> tracks;
   for (u32 i = 0; i < replay.frames.size(); ++i)
   {
     for (const FighterState& state : replay.frames[i].after)
     {
-      if (state.is_follower)
-        continue;
-      auto it = std::ranges::find(tracks, state.player, &std::pair<u8, Track>::first);
+      auto it = std::ranges::find(tracks, state.player, &PlayerTracks::player);
       if (it == tracks.end())
-        it = tracks.insert(tracks.end(), {state.player, Track(replay.frames.size())});
-      it->second[i] = state;
+        it = tracks.insert(tracks.end(), {state.player, Track(replay.frames.size()), {}});
+      if (state.is_follower && it->follower.empty())
+        it->follower.resize(replay.frames.size());
+      (state.is_follower ? it->follower : it->track)[i] = state;
     }
   }
   const Bounds bounds = FindBounds(tracks);
 
   std::vector<Moment> moments;
   std::vector<std::vector<KO>> all_kos;
-  for (const auto& [player, track] : tracks)
-    all_kos.push_back(FindKOs(track, bounds));
+  for (const PlayerTracks& player : tracks)
+    all_kos.push_back(FindKOs(player.track, bounds));
   const std::vector<PlayerInfo> players = replay.start.GetPlayers();
 
   for (size_t index = 0; index < tracks.size(); ++index)
   {
-    const auto& [player, track] = tracks[index];
-    // The only other player, if there's just one.
-    const auto* const other = tracks.size() == 2 ? &tracks[1 - index] : nullptr;
+    const u8 player = tracks[index].player;
+    const Track& track = tracks[index].track;
 
     const std::vector<KO>& kos = all_kos[index];
-    std::vector<MoveHit> all_hits =
-        FindHits(replay, track, other ? &other->second : nullptr, bounds);
-    AssignKOs(&all_hits, kos, other ? all_kos[1 - index] : std::vector<KO>{});
+    std::vector<MoveHit> all_hits = FindHits(replay, tracks, index, bounds);
+    AssignKOs(&all_hits, all_kos, index);
     const std::span<const MoveHit> hits = all_hits;
     std::vector<Combo> combos = FindCombos(hits);
 
-    std::vector<ChainMatch> chains;
-    if (other)
+    std::vector<AttackerChain> chains;
+    for (size_t attacker = 0; attacker < tracks.size(); ++attacker)
     {
+      if (IsSameTeam(players, tracks[attacker].player, player))
+        continue;
+      const Track& attacker_track = tracks[attacker].track;
+      const auto hits_by_attacker = GetHitsBy(hits, attacker);
       // Fighters can change during a match, but hardly ever during a chain.
       std::vector<u8> characters;
       const auto get_character = [&](const ChainMatch& match) {
-        const auto& state = other->second[hits[match.first].first_frame];
+        const auto& state = attacker_track[hits_by_attacker.first[match.first].first_frame];
         return state ? GetCharacter(players, *state) : FamousChain::ANY_FIGHTER;
       };
-      for (const MoveHit& hit : hits)
+      for (const MoveHit& hit : hits_by_attacker.first)
       {
-        const auto& state = other->second[hit.first_frame];
+        const auto& state = attacker_track[hit.first_frame];
         const u8 character = state ? GetCharacter(players, *state) : FamousChain::ANY_FIGHTER;
         if (std::ranges::find(characters, character) == characters.end())
           characters.push_back(character);
       }
       for (const u8 character : characters)
       {
-        for (const ChainMatch& match : FindChains(hits, character))
+        for (const ChainMatch& match : FindChains(hits_by_attacker.first, character))
         {
-          if (get_character(match) == character)
-            chains.push_back(match);
+          if (get_character(match) != character)
+            continue;
+          AttackerChain& chain = chains.emplace_back(AttackerChain{match, attacker});
+          chain.first = hits_by_attacker.second[match.first];
+          chain.last = hits_by_attacker.second[match.last];
         }
       }
-      std::ranges::stable_sort(
-          chains, [](const ChainMatch& a, const ChainMatch& b) { return a.IsBetterThan(b); });
     }
+    std::ranges::stable_sort(
+        chains, [](const ChainMatch& a, const ChainMatch& b) { return a.IsBetterThan(b); });
 
     // Whatever is part of a moment can't be part of another one.
     const auto use_hits = [&](size_t first, size_t last) {
@@ -394,8 +465,15 @@ std::vector<Moment> FindMoments(const Replay& replay)
 
       // The chain can start before the combo, and doesn't have to go on until the KO.
       const Combo ko_combo = *combo;
-      const auto chain = std::ranges::find_if(chains, [&](const ChainMatch& c) {
-        return c.last >= ko_combo.first && c.last <= ko_combo.last;
+      // If the stage did the rest, it's still the fault of whoever hit last.
+      std::optional<size_t> attacker;
+      for (size_t i = ko_combo.first; i <= ko_combo.last; ++i)
+      {
+        if (hits[i].attacker)
+          attacker = hits[i].attacker;
+      }
+      const auto chain = std::ranges::find_if(chains, [&](const AttackerChain& c) {
+        return c.attacker == attacker && c.last >= ko_combo.first && c.last <= ko_combo.last;
       });
       const size_t first =
           chain != chains.end() ? std::min(chain->first, ko_combo.first) : ko_combo.first;
@@ -408,11 +486,12 @@ std::vector<Moment> FindMoments(const Replay& replay)
       if (chain != chains.end())
         SetChain(&moment, *chain, hits, ko_combo.last);
 
-      if (other)
+      if (attacker)
       {
-        moment.other_player = other->first;
-        const auto& state = other->second[hits[ko_combo.last].last_frame];
-        const float deficit = ko.is_last_stock ? GetDeficit(other->second, track, ko.frame) : 0.0f;
+        moment.other_player = tracks[*attacker].player;
+        const auto& state = tracks[*attacker].track[hits[ko_combo.last].last_frame];
+        const float deficit =
+            ko.is_last_stock ? GetComeback(players, tracks, *attacker, index, ko.frame) : 0.0f;
         if (state && state->damage >= CLUTCH_DAMAGE)
         {
           moment.kind = MomentKind::Clutch;
@@ -425,7 +504,10 @@ std::vector<Moment> FindMoments(const Replay& replay)
           moment.score += 15 + std::min((deficit - MIN_COMEBACK) * 0.1f, 15.0f);
         }
       }
-      else if (HasOpposingTeam(players, player) && moment.combo_damage >= WOMBO_COMBO_DAMAGE)
+      // If the replay says who it was, it takes teamwork.
+      const bool is_solo =
+          attacker && GetOnlyAttacker(hits.subspan(first, ko_combo.last - first + 1)).has_value();
+      if (HasOpposingTeam(players, player) && moment.combo_damage >= WOMBO_COMBO_DAMAGE && !is_solo)
       {
         moment.chain = "Wombo Combo";
         moment.score += 25;
@@ -435,13 +517,16 @@ std::vector<Moment> FindMoments(const Replay& replay)
       use_hits(first, ko_combo.last);
     }
 
-    const auto add_combo = [&](const Combo& combo, const ChainMatch* chain) {
+    const auto add_combo = [&](const Combo& combo, const AttackerChain* chain) {
+      const std::span<const MoveHit> combo_hits =
+          hits.subspan(combo.first, combo.last - combo.first + 1);
       Moment moment;
       moment.kind = MomentKind::Combo;
       moment.player = player;
-      if (other)
-        moment.other_player = other->first;
-      SetCombo(&moment, hits.subspan(combo.first, combo.last - combo.first + 1));
+      const auto attacker = chain ? std::optional{chain->attacker} : GetOnlyAttacker(combo_hits);
+      if (attacker)
+        moment.other_player = tracks[*attacker].player;
+      SetCombo(&moment, combo_hits);
       const MoveHit& last_hit = hits[combo.last];
       moment.last_frame = last_hit.last_frame;
       moment.frame = last_hit.last_frame;
@@ -455,7 +540,7 @@ std::vector<Moment> FindMoments(const Replay& replay)
     };
     while (!chains.empty())
     {
-      const ChainMatch chain = chains.front();
+      const AttackerChain chain = chains.front();
       // With everything else in the same combos.
       Combo combo{chain.first, chain.last};
       for (const Combo& c : combos)

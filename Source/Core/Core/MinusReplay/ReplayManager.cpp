@@ -17,6 +17,7 @@
 
 #include <fmt/chrono.h>
 #include <fmt/format.h>
+#include <fmt/ranges.h>
 
 #include "Common/CommonPaths.h"
 #include "Common/FileSearch.h"
@@ -371,9 +372,22 @@ bool IsDebugPaused(const Memory& memory)
   return (pause & DEBUG_PAUSE) != 0 && memory.Read8(scheduler + SCHEDULER_FRAME_ADVANCE) == 0;
 }
 
-std::vector<FighterState> ReadFighters(const Memory& memory)
+// soDamageAttackerInfo, what the game knows about whoever hit a fighter last
+struct AttackerInfo
+{
+  static constexpr u32 SOURCE = 2;
+  static constexpr u32 ENTRY = 8;
+
+  std::array<u32, 10> data{};
+};
+
+// attackers is for debugging.
+std::vector<FighterState> ReadFighters(const Memory& memory,
+                                       std::vector<AttackerInfo>* attackers = nullptr)
 {
   std::vector<FighterState> fighters;
+  std::vector<AttackerInfo> infos;
+  std::vector<u32> entry_ids;
 
   const u32 entry_manager = memory.Read32(memory.Read32(FIGHTER_MANAGER) + 0x154);
   const u32 entries = memory.Read32(entry_manager);
@@ -394,7 +408,9 @@ std::vector<FighterState> ReadFighters(const Memory& memory)
     if (owner_data == 0 || fighter == 0 || player >= PLAYER_COUNT)
       continue;
     const u32 modules = memory.Read32(memory.Read32(fighter + 0x60) + 0xD8);
+    const u32 motion = memory.Read32(modules + 0x8);
     const u32 posture = memory.Read32(modules + 0xC);
+    const u32 damage = memory.Read32(modules + 0x38);
     const u32 status = memory.Read32(modules + 0x70);
 
     FighterState state;
@@ -408,8 +424,44 @@ std::vector<FighterState> ReadFighters(const Memory& memory)
     state.y = memory.ReadFloat(posture + 0x10);
     state.facing = memory.ReadFloat(posture + 0x40);
     state.damage = memory.ReadFloat(owner_data + 0x24);
+    state.animation = static_cast<u16>(memory.Read32(motion + 0x58));
+    state.animation_frame = memory.ReadFloat(motion + 0x40);
     fighters.push_back(state);
+    entry_ids.push_back(entry_id);
+
+    AttackerInfo& info = infos.emplace_back();
+    for (u32 j = 0; j < info.data.size(); ++j)
+      info.data[j] = memory.Read32(damage + 0x64 + j * 4);
   }
+
+  for (size_t i = 0; i < fighters.size(); ++i)
+  {
+    FighterState& state = fighters[i];
+    const auto& data = infos[i].data;
+    const u32 source = data[AttackerInfo::SOURCE];
+    const auto attacker = std::ranges::find(entry_ids, data[AttackerInfo::ENTRY]);
+    if (attacker != entry_ids.end())
+    {
+      const FighterState& other = fighters[attacker - entry_ids.begin()];
+      state.hit_by = other.player;
+      state.is_hit_by_follower = other.is_follower;
+    }
+    if (source == 0xFFFFFFFF)
+      state.hit_source = HitSource::None;
+    else if (source > static_cast<u32>(HitSource::Item) ||
+             (source == static_cast<u32>(HitSource::Fighter) && state.hit_by == NO_PLAYER))
+      state.hit_source = HitSource::Unknown;
+    else
+      state.hit_source = static_cast<HitSource>(source);
+    if (state.hit_source == HitSource::None || state.hit_source == HitSource::Unknown)
+    {
+      state.hit_by = NO_PLAYER;
+      state.is_hit_by_follower = false;
+    }
+  }
+
+  if (attackers)
+    *attackers = std::move(infos);
 
   return fighters;
 }
@@ -1197,7 +1249,16 @@ void Player::CheckSync(const Memory& memory, u32 frame)
                   m_replay.frames[frame].seed);
   }
 
-  const std::vector<FighterState> fighters = ReadFighters(memory);
+  std::vector<FighterState> fighters = ReadFighters(memory);
+  for (size_t i = 0; i < std::min(fighters.size(), previous.after.size()); ++i)
+  {
+    // Older files don't have these, and they have no consequences.
+    fighters[i].animation = previous.after[i].animation;
+    fighters[i].animation_frame = previous.after[i].animation_frame;
+    fighters[i].hit_source = previous.after[i].hit_source;
+    fighters[i].hit_by = previous.after[i].hit_by;
+    fighters[i].is_hit_by_follower = previous.after[i].is_hit_by_follower;
+  }
   if (fighters == previous.after)
     return;
 
@@ -1287,10 +1348,15 @@ public:
         line += fmt::format(",{:08x}", memory.Read32(inputs + i * 4));
       for (u32 i = 0; i < 9; ++i)
         line += fmt::format(",{:08x}", memory.Read32(ai + 0x360 + i * 4));
-      for (const FighterState& f : ReadFighters(memory))
+      std::vector<AttackerInfo> attackers;
+      const std::vector<FighterState> fighters = ReadFighters(memory, &attackers);
+      for (size_t i = 0; i < fighters.size(); ++i)
       {
-        line += fmt::format(",p{},{:x},{},{},{},{},{}", f.player, f.action, f.x, f.y, f.facing,
-                            f.damage, f.stocks);
+        const FighterState& f = fighters[i];
+        line += fmt::format(",p{},{:x},{},{},{},{},{},{:x},{},{:x},{:x},{:08x}", f.player, f.action,
+                            f.x, f.y, f.facing, f.damage, f.stocks, f.animation, f.animation_frame,
+                            static_cast<u8>(f.hit_source), f.hit_by,
+                            fmt::join(attackers[i].data, ":"));
       }
       m_file.WriteString(line + "\n");
       m_file.Flush();

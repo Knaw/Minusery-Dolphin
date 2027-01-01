@@ -27,7 +27,7 @@ namespace MinusReplay
 {
 constexpr std::string_view FILE_EXTENSION = ".bmslp";
 
-constexpr std::array<u8, 3> FORMAT_VERSION{1, 2, 0};
+constexpr std::array<u8, 3> FORMAT_VERSION{1, 3, 0};
 // Since this version, the match settings are saved after the game has completed them.
 constexpr std::array<u8, 3> FORMAT_VERSION_FINAL_SETTINGS{1, 1, 0};
 
@@ -84,6 +84,24 @@ struct ControllerInput
   bool operator==(const ControllerInput&) const = default;
 };
 
+// What hit a fighter last. The first ones are the game's own numbers.
+enum class HitSource : u8
+{
+  // A part of the other fighter, for instance a fist or a sword.
+  Fighter = 0,
+  Enemy = 1,
+  Projectile = 2,
+  Stage = 3,
+  Item = 4,
+  // Nothing so far, or it was a while ago.
+  None = 0xFE,
+  // Files from before version 1.3.0 don't have it.
+  Unknown = 0xFF,
+};
+
+constexpr u8 NO_PLAYER = 0xFF;
+constexpr u16 NO_ANIMATION = 0xFFFF;
+
 struct FighterState
 {
   u8 player = 0;
@@ -95,6 +113,15 @@ struct FighterState
   float y = 0;
   float facing = 0;
   float damage = 0;
+  // Since version 1.3.0. These only describe what happens, so playback doesn't compare them.
+  // The animation says more than the action, for instance which aerial or throw it is.
+  u16 animation = NO_ANIMATION;
+  float animation_frame = 0;
+  // Stays the same until something else hits, or until the game forgets about it.
+  HitSource hit_source = HitSource::Unknown;
+  // Who's behind it, also if it was a projectile or item. NO_PLAYER if nobody is.
+  u8 hit_by = NO_PLAYER;
+  bool is_hit_by_follower = false;
 
   bool operator==(const FighterState&) const = default;
 };

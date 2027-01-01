@@ -51,8 +51,9 @@ struct Moment
   // The player it happened to. For Comeback and Clutch, the one who lost the stock. For CloseCall,
   // the one who made it back.
   u8 player = 0;
-  // Who did it. A replay doesn't say who hit whom, so this is only known with two players. For
-  // DoubleKO, the other player who lost a stock.
+  // Who did it. For a KO, the last one who hit the player. Empty if several players did a combo, or
+  // if it isn't known: replays from before version 1.3.0 only tell with two players. For DoubleKO,
+  // the other player who lost a stock.
   std::optional<u8> other_player;
   // The player's damage at the KO, or at the end of a combo or close call.
   float damage = 0;

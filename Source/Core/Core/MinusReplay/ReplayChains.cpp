@@ -4,6 +4,7 @@
 #include "Core/MinusReplay/ReplayChains.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <tuple>
 #include <utility>
@@ -30,8 +31,9 @@ constexpr int AIM_THRESHOLD = 32;
 // The attack button, or the C-stick. The game turns the latter into this and the normal stick.
 constexpr u16 BUTTON_ATTACK = 0x0001;
 
-// What a fighter is doing. Seen in real matches, except for the footstools, which are from
-// https://smashboards.com/threads/more-complete-action-id-list.239768/.
+// What a fighter is doing. Seen in real matches, except for the footstools, the parts of Flame
+// Choke and the animations, which are from https://github.com/Sammi-Husky/BrawlHeaders
+// (ft/fighter.h).
 constexpr u16 ACTION_JAB = 0x24;
 constexpr u16 ACTION_RAPID_JAB = 0x25;
 constexpr u16 ACTION_DASH_ATTACK = 0x26;
@@ -48,11 +50,15 @@ constexpr u16 ACTION_THROW = 0x3C;
 // From being grabbed to tumbling after a hit. The player can't attack in any of these.
 constexpr u16 ACTION_FIRST_HELPLESS = 0x3D;
 constexpr u16 ACTION_LAST_HELPLESS = 0x49;
+// Jumping off someone's head.
+constexpr u16 ACTION_FOOTSTOOL = 0x6D;
 // Having someone jump off one's head, on the ground or in the air.
 constexpr u16 ACTION_FIRST_FOOTSTOOLED = 0x6E;
 constexpr u16 ACTION_LAST_FOOTSTOOLED = 0x71;
 // Held by Ganondorf's Flame Choke. The damage only comes at the end, or never if both fall.
-constexpr u16 ACTION_CHOKED = 0xEA;
+// The numbers are for the ground, the air, falling together and landing.
+constexpr u16 ACTION_FIRST_CHOKED = 0xE6;
+constexpr u16 ACTION_LAST_CHOKED = 0xEA;
 constexpr u16 ACTION_NEUTRAL_SPECIAL = 0x112;
 constexpr u16 ACTION_SIDE_SPECIAL = 0x113;
 constexpr u16 ACTION_UP_SPECIAL = 0x114;
@@ -60,15 +66,27 @@ constexpr u16 ACTION_DOWN_SPECIAL = 0x115;
 // Mostly later parts of specials. Every fighter has different ones.
 constexpr u16 ACTION_FIRST_OWN = 0x116;
 
+// Neutral, forward, back, up, down.
+constexpr u16 ANIMATION_FIRST_AERIAL = 0x62;
+// Back, forward, up, down.
+constexpr u16 ANIMATION_FIRST_THROW = 0x72;
+
+constexpr u32 AnySmash = ForwardSmash | UpSmash | DownSmash;
+
 bool IsFootstooled(u16 action)
 {
   return action >= ACTION_FIRST_FOOTSTOOLED && action <= ACTION_LAST_FOOTSTOOLED;
 }
 
+bool IsChoked(u16 action)
+{
+  return action >= ACTION_FIRST_CHOKED && action <= ACTION_LAST_CHOKED;
+}
+
 bool IsHelpless(u16 action)
 {
   return (action >= ACTION_FIRST_HELPLESS && action <= ACTION_LAST_HELPLESS) ||
-         IsFootstooled(action) || action == ACTION_CHOKED;
+         IsFootstooled(action) || IsChoked(action);
 }
 
 bool IsLying(u16 action)
@@ -116,6 +134,23 @@ std::optional<std::pair<int, int>> GetAim(const Replay& replay, u32 frame, u8 pl
   return stick != std::pair{0, 0} ? std::optional{stick} : std::nullopt;
 }
 
+// Which aerial or throw this is according to the animation. 0 if it's neither, or not known.
+u32 GetExactMove(const FighterState& state)
+{
+  constexpr std::array AERIALS{NeutralAir, ForwardAir, BackAir, UpAir, DownAir};
+  constexpr std::array THROWS{BackThrow, ForwardThrow, UpThrow, DownThrow};
+  const auto get_move = [&state](std::span<const Move> moves, u16 first_animation) -> u32 {
+    const size_t index = static_cast<size_t>(state.animation) - first_animation;
+    return index < moves.size() ? moves[index] : 0;
+  };
+  if (state.action == ACTION_AERIAL)
+    return get_move(AERIALS, ANIMATION_FIRST_AERIAL);
+  if (state.action == ACTION_THROW)
+    return get_move(THROWS, ANIMATION_FIRST_THROW);
+  return 0;
+}
+
+// Which one it is according to what the player pressed.
 u32 GetAimedMove(const Replay& replay, u32 frame, const FighterState& state, bool is_throw)
 {
   const auto aim = GetAim(replay, frame, state.player, is_throw);
@@ -136,7 +171,20 @@ u32 GetAimedMove(const Replay& replay, u32 frame, const FighterState& state, boo
   return is_forward ? ForwardAir : BackAir;
 }
 
-// The last move that a player used.
+// Whether the same move started again without anything in between.
+bool IsRepeated(const FighterState& state, const FighterState& previous)
+{
+  const u16 action = state.action;
+  if (action != previous.action || state.animation == NO_ANIMATION)
+    return false;
+  if (action == ACTION_AERIAL && state.animation != previous.animation)
+    return GetExactMove(state) != 0 && GetExactMove(previous) != 0;
+  return (action == ACTION_AERIAL ||
+          (action >= ACTION_DASH_ATTACK && action <= ACTION_DOWN_TILT)) &&
+         state.animation == previous.animation && state.animation_frame < previous.animation_frame;
+}
+
+// The last move that a fighter used.
 class MoveReader
 {
 public:
@@ -150,24 +198,43 @@ public:
 
   void Update(const Replay& replay, u32 frame, const FighterState& state)
   {
-    const u16 action = state.action;
-    const u16 previous = std::exchange(m_action, action);
-    if (action != previous)
+    const FighterState previous = std::exchange(m_state, state);
+    if (state.action != previous.action || IsRepeated(state, previous))
     {
-      const std::optional<Use> use = GetUse(replay, frame, state, previous);
+      const std::optional<Use> use = GetUse(replay, frame, state, previous.action);
       m_is_using = use.has_value();
       // Later parts of the same move have the same start.
       if (use && use->first_frame == frame)
         m_use = use;
     }
-    if (m_is_using && m_use)
-      m_use->last_frame = frame;
+    if (!m_is_using || !m_use)
+      return;
+    m_use->last_frame = frame;
+    // The animation could start a bit later than the action.
+    if (const u32 move = GetExactMove(state))
+      m_use->moves = move;
+    if (state.action >= ACTION_NEUTRAL_SPECIAL)
+      m_special = m_use;
   }
 
+  bool IsUsing(u32 moves) const { return m_is_using && m_use && m_use->moves == moves; }
+
   // The move that hits on this frame.
-  std::optional<Use> Get(u32 frame) const
+  std::optional<Use> Get(u32 frame, HitSource source) const
   {
-    return m_use && frame - m_use->last_frame <= MAX_MOVE_AGE ? m_use : std::nullopt;
+    const auto is_recent = [frame](const std::optional<Use>& use) {
+      return use && frame - use->last_frame <= MAX_MOVE_AGE;
+    };
+    // Someone threw it, and there's no telling when they picked it up.
+    if (source == HitSource::Item)
+      return std::nullopt;
+    // Most projectiles are specials, and the fighter can do something else until they hit. Some are
+    // smash attacks.
+    if (source == HitSource::Projectile && is_recent(m_special) && (m_use->moves & ~AnySmash) != 0)
+    {
+      return m_special;
+    }
+    return is_recent(m_use) ? m_use : std::nullopt;
   }
 
 private:
@@ -227,10 +294,37 @@ private:
     return std::nullopt;
   }
 
-  u16 m_action = 0;
+  FighterState m_state;
   bool m_is_using = false;
   std::optional<Use> m_use;
+  std::optional<Use> m_special;
 };
+
+float GetDistance(const FighterState& a, const FighterState& b)
+{
+  return std::hypot(a.x - b.x, a.y - b.y);
+}
+
+// What the game says about the hit on this frame.
+FighterState GetHitState(const Track& track, u32 frame)
+{
+  const FighterState& state = *track[frame];
+  const auto get_hit = [](const FighterState& s) {
+    return std::tuple{s.hit_source, s.hit_by, s.is_hit_by_follower};
+  };
+  // The damage can be earlier than the rest. If there's another hit right after this one, there's
+  // no telling.
+  if (frame + 1 < track.size() && track[frame + 1])
+  {
+    const FighterState& next = *track[frame + 1];
+    if (next.damage == state.damage && next.hit_source != HitSource::None &&
+        next.hit_source != HitSource::Unknown && get_hit(next) != get_hit(state))
+    {
+      return next;
+    }
+  }
+  return state;
+}
 
 using Condition = FamousChain::Condition;
 constexpr u8 ANY = FamousChain::ANY_FIGHTER;
@@ -538,21 +632,50 @@ std::optional<ChainMatch> Match(const ParsedChain& parsed, std::span<const MoveH
 }
 }  // namespace
 
-std::vector<MoveHit> FindHits(const Replay& replay, const Track& track, const Track* attacker,
-                              const Bounds& bounds)
+std::vector<MoveHit> FindHits(const Replay& replay, std::span<const PlayerTracks> players,
+                              size_t victim, const Bounds& bounds)
 {
+  const Track& track = players[victim].track;
+  // With only one other player, everything that isn't the stage is their doing.
+  const std::optional<size_t> only_attacker =
+      players.size() == 2 ? std::optional{1 - victim} : std::nullopt;
+
   std::vector<MoveHit> hits;
-  MoveReader reader;
+  std::vector<MoveReader> readers(players.size());
+  std::vector<MoveReader> follower_readers(players.size());
+  // The closest player whose state fits.
+  const auto find_closest = [&](u32 frame, auto fits) {
+    std::optional<size_t> closest;
+    float closest_distance = 0;
+    for (size_t i = 0; i < players.size(); ++i)
+    {
+      const auto& state = players[i].track[frame];
+      if (i == victim || !state || !fits(i))
+        continue;
+      const float distance = GetDistance(*state, *track[frame]);
+      if (!closest || distance < closest_distance)
+      {
+        closest = i;
+        closest_distance = distance;
+      }
+    }
+    return closest;
+  };
   const FighterState* previous = nullptr;
   u32 last_helpless_frame = 0;
-  // Which use of a move the last hit belongs to.
-  std::optional<u32> last_use;
+  // Who did the last hit, and when the move started.
+  std::pair<std::optional<size_t>, std::optional<u32>> last_use;
   MoveHit::Link link = MoveHit::Link::None;
   bool was_grounded = false;
   for (u32 i = 0; i < track.size(); ++i)
   {
-    if (attacker && (*attacker)[i])
-      reader.Update(replay, i, *(*attacker)[i]);
+    for (size_t j = 0; j < players.size(); ++j)
+    {
+      if (players[j].track[i])
+        readers[j].Update(replay, i, *players[j].track[i]);
+      if (!players[j].follower.empty() && players[j].follower[i])
+        follower_readers[j].Update(replay, i, *players[j].follower[i]);
+    }
     if (!track[i])
       continue;
     const FighterState& state = *track[i];
@@ -568,17 +691,63 @@ std::vector<MoveHit> FindHits(const Replay& replay, const Track& track, const Tr
     if (previous && state.stocks == previous->stocks)
     {
       const bool is_damaged = state.damage > previous->damage;
-      const bool is_choked = state.action == ACTION_CHOKED && previous->action != ACTION_CHOKED;
+      const bool is_choked = IsChoked(state.action) && !IsChoked(previous->action);
       const bool is_footstooled =
           IsFootstooled(state.action) && !IsFootstooled(previous->action) && !is_damaged;
-      if (is_damaged || is_choked || is_footstooled)
+
+      // Older files keep the moments that they had.
+      const bool is_new_file = state.animation != NO_ANIMATION;
+      std::optional<size_t> attacker = only_attacker;
+      bool is_by_follower = false;
+      bool is_own_fault = false;
+      HitSource source = HitSource::Unknown;
+      if (is_footstooled)
       {
-        const auto use = is_footstooled ? std::nullopt : reader.Get(i);
+        // The game doesn't treat this as a hit.
+        if (!attacker && is_new_file)
+        {
+          attacker = find_closest(i, [&](size_t j) {
+            const auto& before = players[j].track[i - 1];
+            return players[j].track[i]->action == ACTION_FOOTSTOOL ||
+                   (before && before->action == ACTION_FOOTSTOOL);
+          });
+        }
+      }
+      else if (is_choked && !is_damaged)
+      {
+        if (!attacker && is_new_file)
+          attacker = find_closest(i, [&](size_t j) { return readers[j].IsUsing(SideSpecial); });
+      }
+      else if (is_damaged)
+      {
+        const FighterState hit_state = GetHitState(track, i);
+        source = hit_state.hit_source;
+        if (hit_state.hit_by != NO_PLAYER)
+        {
+          const auto it = std::ranges::find(players, hit_state.hit_by, &PlayerTracks::player);
+          attacker =
+              it != players.end() ? std::optional<size_t>{it - players.begin()} : std::nullopt;
+          is_by_follower = hit_state.is_hit_by_follower;
+          is_own_fault = attacker == victim;
+        }
+        else if (source == HitSource::Stage || source == HitSource::Enemy)
+        {
+          attacker.reset();
+        }
+      }
+
+      if ((is_damaged || is_choked || is_footstooled) && !is_own_fault)
+      {
+        std::optional<MoveReader::Use> use;
+        if (attacker && !is_footstooled)
+          use = (is_by_follower ? follower_readers : readers)[*attacker].Get(i, source);
+        const std::pair this_use{attacker, use ? std::optional{use->first_frame} : std::nullopt};
         const bool was_lying = IsLying(previous->action);
-        if (link != MoveHit::Link::Combo || !use || use->first_frame != last_use || was_lying)
+        if (link != MoveHit::Link::Combo || !use || this_use != last_use || was_lying)
         {
           MoveHit hit;
           hit.link = link;
+          hit.attacker = attacker;
           hit.first_frame = i;
           hit.damage_before = previous->damage;
           hit.was_lying = was_lying;
@@ -599,7 +768,7 @@ std::vector<MoveHit> FindHits(const Replay& replay, const Track& track, const Tr
         }
         hit.is_off_stage =
             state.x < bounds.left || state.x > bounds.right || state.y < bounds.bottom;
-        last_use = use ? std::optional{use->first_frame} : std::nullopt;
+        last_use = this_use;
         link = MoveHit::Link::Combo;
         last_helpless_frame = i;
         was_grounded = false;
@@ -611,6 +780,27 @@ std::vector<MoveHit> FindHits(const Replay& replay, const Track& track, const Tr
     previous = &state;
   }
   return hits;
+}
+
+std::pair<std::vector<MoveHit>, std::vector<size_t>> GetHitsBy(std::span<const MoveHit> hits,
+                                                               size_t attacker)
+{
+  std::pair<std::vector<MoveHit>, std::vector<size_t>> result;
+  // What happened since the attacker's last hit.
+  MoveHit::Link link = MoveHit::Link::Combo;
+  bool was_grounded = false;
+  for (size_t i = 0; i < hits.size(); ++i)
+  {
+    link = std::min(link, hits[i].link);
+    was_grounded |= hits[i].was_grounded;
+    if (hits[i].attacker != attacker)
+      continue;
+    MoveHit& hit = result.first.emplace_back(hits[i]);
+    hit.link = std::exchange(link, MoveHit::Link::Combo);
+    hit.was_grounded = std::exchange(was_grounded, false);
+    result.second.push_back(i);
+  }
+  return result;
 }
 
 std::span<const FamousChain> GetFamousChains()
