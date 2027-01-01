@@ -4,6 +4,8 @@
 #pragma once
 
 #include <optional>
+#include <string>
+#include <string_view>
 #include <vector>
 
 #include "Common/CommonTypes.h"
@@ -62,6 +64,10 @@ struct Moment
   Side side = Side::Unknown;
   // This KO put the player out of the match.
   bool is_last_stock = false;
+  // The famous combo that this is, for instance "Ken Combo". Empty if it's none of them.
+  std::string_view chain;
+  // The moves that it consisted of, for instance "fair > fair > dair".
+  std::string chain_moves;
   // How exciting it probably is. Higher is better, and 100 is a lot.
   float score = 0;
 

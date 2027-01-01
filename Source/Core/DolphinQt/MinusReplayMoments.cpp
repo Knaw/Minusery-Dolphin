@@ -25,6 +25,8 @@
 #include <QToolTip>
 #include <QVBoxLayout>
 
+#include "DolphinQt/QtUtils/FromStdString.h"
+
 using MinusReplay::Moment;
 using MinusReplay::MomentKind;
 using MinusReplay::Side;
@@ -68,6 +70,9 @@ QString GetStars(const Moment& moment)
 
 QString GetKindName(const Moment& moment)
 {
+  // The names of famous combos are the same in every language.
+  if (!moment.chain.empty())
+    return QtUtils::FromStdString(moment.chain);
   switch (moment.kind)
   {
   case MomentKind::KO:
@@ -107,7 +112,7 @@ QString GetSideText(Side side)
   return {};
 }
 
-QString GetDescription(const Moment& moment, const std::map<u8, QString>& names)
+QString GetMainDescription(const Moment& moment, const std::map<u8, QString>& names)
 {
   const auto get_name = [&names](u8 player) {
     const auto it = names.find(player);
@@ -161,6 +166,17 @@ QString GetDescription(const Moment& moment, const std::map<u8, QString>& names)
   }
   if (moment.kind == MomentKind::Comeback)
     text += MinusReplayMoments::tr(", and wins from far behind");
+  return text;
+}
+
+QString GetDescription(const Moment& moment, const std::map<u8, QString>& names)
+{
+  QString text = GetMainDescription(moment, names);
+  // Otherwise, the name of the combo is shown instead of this.
+  if (!moment.chain.empty() && moment.is_last_stock)
+    text += MinusReplayMoments::tr(", the final KO");
+  if (!moment.chain_moves.empty())
+    text += QStringLiteral(" (%1)").arg(QtUtils::FromStdString(moment.chain_moves));
   return text;
 }
 
@@ -568,6 +584,7 @@ MinusReplayMoments::MinusReplayMoments(QWidget* parent) : QWidget(parent)
   m_kind_filter->addItem(tr("All moments"));
   m_kind_filter->addItem(tr("KOs"));
   m_kind_filter->addItem(tr("Combos"));
+  m_kind_filter->addItem(tr("Famous combos"));
   m_kind_filter->addItem(tr("Close calls"));
   m_funny_filter = new QCheckBox(tr("Self-destructs"));
   m_funny_filter->setChecked(true);
@@ -669,7 +686,8 @@ void MinusReplayMoments::UpdateList()
       continue;
     const bool is_shown = kind == 0 || (kind == 1 && IsKO(moment)) ||
                           (kind == 2 && moment.kind == MomentKind::Combo) ||
-                          (kind == 3 && moment.kind == MomentKind::CloseCall);
+                          (kind == 3 && !moment.chain.empty()) ||
+                          (kind == 4 && moment.kind == MomentKind::CloseCall);
     if (is_shown)
       shown.push_back(ranked);
   }

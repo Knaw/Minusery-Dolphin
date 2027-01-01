@@ -5,7 +5,9 @@
 #include <array>
 #include <bit>
 #include <functional>
+#include <map>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -16,9 +18,11 @@
 #include "Common/FileSearch.h"
 #include "Common/FileUtil.h"
 #include "Common/IOFile.h"
+#include "Common/StringUtil.h"
 #include "Core/ConfigManager.h"
 #include "Core/Core.h"
 #include "Core/HW/Memmap.h"
+#include "Core/MinusReplay/ReplayChains.h"
 #include "Core/MinusReplay/ReplayFile.h"
 #include "Core/MinusReplay/ReplayManager.h"
 #include "Core/MinusReplay/ReplayMoments.h"
@@ -1001,14 +1005,15 @@ void Hit(Replay* replay, size_t fighter, u32 frame, float damage, u32 stun)
   }
 }
 
-// The fighter flies off to the right before that.
-void KnockOut(Replay* replay, size_t fighter, u32 frame)
+// The fighter flies off to the right before that, unless something else is given.
+void KnockOut(Replay* replay, size_t fighter, u32 frame, float speed_x = 10, float speed_y = 0)
 {
   for (u32 i = 0; i < 20; ++i)
   {
     FighterState& state = replay->frames[frame - 20 + i].after[fighter];
     state.action = LAUNCHED;
-    state.x += 10.0f * i;
+    state.x += speed_x * i;
+    state.y += speed_y * i;
   }
   for (u32 i = frame; i < replay->frames.size(); ++i)
   {
@@ -1152,4 +1157,287 @@ TEST(MinusReplayMomentsTest, CloseCall)
   EXPECT_EQ(moments[0].player, 0);
   EXPECT_EQ(moments[0].side, Side::Left);
   EXPECT_EQ(moments[0].frame, 1050u);
+}
+
+namespace
+{
+constexpr u16 LYING = 0x4D;
+constexpr u32 ATTACK_STARTUP = 5;
+
+struct TestMove
+{
+  u16 action;
+  s8 stick_x = 0;
+  s8 stick_y = 0;
+};
+
+// The first player uses a move that hits the other one. The stick is relative to the direction that
+// the fighter faces, which is right.
+void Attack(Replay* replay, u32 frame, const TestMove& move, float damage, u32 stun)
+{
+  for (u32 i = frame; i < frame + 10; ++i)
+    replay->frames[i].after[0].action = move.action;
+  replay->frames[frame].inputs[0] = {0x8001, move.stick_x, move.stick_y};
+  Hit(replay, 1, frame + ATTACK_STARTUP, damage, stun);
+}
+
+Replay MakeMatchWith(u8 character)
+{
+  Replay replay = MakeMatch();
+  replay.start.match_settings[PLAYERS_OFFSET] = character;
+  for (Frame& frame : replay.frames)
+  {
+    frame.port_mask = 1;
+    // Zero Suit Samus and Sheik.
+    frame.after[0].fighter_kind = character == 0x04 ? 0x18 : character == 0x0F ? 0x0E : 0;
+  }
+  return replay;
+}
+
+const std::map<std::string, TestMove, std::less<>> TEST_MOVES{
+    {"jab", {0x24}},
+    {"dash attack", {0x26}},
+    {"ftilt", {0x27}},
+    {"utilt", {0x28}},
+    {"dtilt", {0x29}},
+    {"fsmash", {0x2C}},
+    {"dsmash", {0x2F}},
+    {"usmash", {0x32}},
+    {"nair", {0x33}},
+    {"aerial", {0x33}},
+    {"fair", {0x33, 90, 20}},
+    {"bair", {0x33, -90, 20}},
+    {"uair", {0x33, 20, 90}},
+    {"dair", {0x33, 20, -90}},
+    {"throw", {0x3C, 90}},
+    {"fthrow", {0x3C, 90}},
+    {"bthrow", {0x3C, -90}},
+    {"uthrow", {0x3C, 0, 90}},
+    {"dthrow", {0x3C, 0, -90}},
+    {"B", {0x112}},
+    {"side B", {0x113}},
+    {"up B", {0x114}},
+    {"down B", {0x115}},
+    {"any", {0x29}},
+};
+}  // namespace
+
+// Does the shortest version of every chain, with the first move of each choice.
+TEST(MinusReplayMomentsTest, EveryFamousChain)
+{
+  using Condition = FamousChain::Condition;
+  EXPECT_EQ(GetFamousChains().size(), 47u);
+  for (const FamousChain& chain : GetFamousChains())
+  {
+    SCOPED_TRACE(chain.name);
+    Replay replay =
+        MakeMatchWith(chain.character == FamousChain::ANY_FIGHTER ? u8{0x41} : chain.character);
+    u32 frame = 1000;
+    bool has_ko = false;
+    // Otherwise, some are a zero to death too.
+    if (chain.condition != Condition::FromZero)
+    {
+      for (Frame& f : replay.frames)
+        f.after[1].damage = 20;
+    }
+    if (chain.condition == Condition::Lying)
+    {
+      for (u32 i = frame - 20; i < frame + ATTACK_STARTUP; ++i)
+        replay.frames[i].after[1].action = LYING;
+    }
+
+    const std::string moves = ReplaceAll(std::string{chain.moves}, "~", ">~");
+    for (const std::string& step : SplitString(moves, '>'))
+    {
+      std::string name{StripWhitespace(SplitString(step, '/')[0])};
+      const bool is_read = name.starts_with('~');
+      if (is_read)
+        name = StripWhitespace(std::string_view{name}.substr(1));
+      const size_t side = name.find("KO");
+      if (side != name.npos)
+      {
+        has_ko = true;
+        frame += 20;
+        const bool is_top = name.ends_with("top");
+        const bool is_bottom = name.ends_with("bottom");
+        KnockOut(&replay, 1, frame, is_top || is_bottom ? 0 : 10,
+                 is_top    ? 10 :
+                 is_bottom ? -10 :
+                             0);
+        if (chain.condition == Condition::BothFall)
+          KnockOut(&replay, 0, frame + 30, 0, -10);
+        continue;
+      }
+
+      const size_t digit = step.find(" x");
+      const int count = digit != step.npos ? step[digit + 2] - '0' : 1;
+      name = name.substr(0, name.find(" x"));
+      if (is_read)
+      {
+        for (u32 i = frame; i < frame + 20; ++i)
+          replay.frames[i].after[1].action = LYING;
+        frame += 20;
+      }
+      for (int i = 0; i < count; ++i)
+      {
+        if (name == "footstool")
+        {
+          for (u32 j = 0; j < 30; ++j)
+            replay.frames[frame + j].after[1].action = 0x6E;
+        }
+        else
+        {
+          ASSERT_TRUE(TEST_MOVES.contains(name)) << name;
+          Attack(&replay, frame, TEST_MOVES.find(name)->second, 8, 28);
+        }
+        frame += 30;
+      }
+    }
+    if (chain.condition == Condition::OffStage || chain.condition == Condition::EarlyOffStage)
+    {
+      for (u32 i = frame - 50 + ATTACK_STARTUP; i < frame; ++i)
+        replay.frames[i].after[1].x += 100;
+    }
+
+    std::vector<Moment> moments = FindMoments(replay);
+    ASSERT_EQ(moments.size(), 1u);
+    EXPECT_EQ(moments[0].chain, chain.name) << moments[0].chain_moves;
+    EXPECT_EQ(moments[0].kind, chain.condition == Condition::BothFall ? MomentKind::DoubleKO :
+                               has_ko                                 ? MomentKind::KO :
+                                                                        MomentKind::Combo);
+  }
+}
+
+TEST(MinusReplayMomentsTest, ChainMoves)
+{
+  constexpr TestMove FAIR{0x33, 90, 0};
+  constexpr TestMove DAIR{0x33, 0, -90};
+  const auto make_ken_combo = [&] {
+    Replay replay = MakeMatchWith(0x13);
+    Attack(&replay, 1000, FAIR, 10, 28);
+    Attack(&replay, 1030, FAIR, 10, 28);
+    // One other hit in between is fine.
+    Attack(&replay, 1060, {0x24}, 3, 28);
+    Attack(&replay, 1090, DAIR, 12, 28);
+    KnockOut(&replay, 1, 1140, 0, -10);
+    return replay;
+  };
+  Replay replay = make_ken_combo();
+  std::vector<Moment> moments = FindMoments(replay);
+  ASSERT_EQ(moments.size(), 1u);
+  EXPECT_EQ(moments[0].chain, "Ken Combo");
+  EXPECT_EQ(moments[0].chain_moves, "fair > fair > jab > dair");
+  EXPECT_EQ(moments[0].side, Side::Bottom);
+  EXPECT_FLOAT_EQ(moments[0].combo_damage, 35);
+
+  // Facing the other way, the same stick is a back air.
+  for (Frame& frame : replay.frames)
+    frame.after[0].facing = -1;
+  moments = FindMoments(replay);
+  ASSERT_EQ(moments.size(), 1u);
+  EXPECT_EQ(moments[0].chain, "Zero to death");
+  EXPECT_EQ(moments[0].chain_moves, "bair > bair > jab > dair");
+
+  // Nobody knows which aerials a CPU uses.
+  replay = make_ken_combo();
+  for (Frame& frame : replay.frames)
+    frame.port_mask = 0;
+  moments = FindMoments(replay);
+  ASSERT_EQ(moments.size(), 1u);
+  EXPECT_EQ(moments[0].chain, "Zero to death");
+  EXPECT_EQ(moments[0].chain_moves, "aerial > aerial > jab > aerial");
+
+  // Someone else doesn't get the name of Ken's combo.
+  replay = make_ken_combo();
+  Hit(&replay, 1, 500, 40, 5);
+  replay.start.match_settings[PLAYERS_OFFSET] = 0x41;
+  moments = FindMoments(replay);
+  ASSERT_EQ(moments.size(), 1u);
+  EXPECT_EQ(moments[0].chain, "Spike finish");
+}
+
+TEST(MinusReplayMomentsTest, MovesWithSeveralHits)
+{
+  Replay replay = MakeMatchWith(0x0F);
+  // One move that hits three times isn't a tilt lock.
+  for (const u32 delay : {0, 5, 10})
+    Hit(&replay, 1, 1005 + delay, 10, 28);
+  for (u32 i = 1000; i < 1030; ++i)
+    replay.frames[i].after[0].action = 0x27;
+  Attack(&replay, 1035, {0x29}, 5, 28);
+  std::vector<Moment> moments = FindMoments(replay);
+  ASSERT_EQ(moments.size(), 1u);
+  EXPECT_EQ(moments[0].chain, "");
+  EXPECT_EQ(moments[0].combo_hits, 4u);
+}
+
+TEST(MinusReplayMomentsTest, TechChase)
+{
+  const auto make_match = [](u16 action) {
+    Replay replay = MakeMatchWith(0x41);
+    for (const u32 frame : {1000, 1060, 1120})
+    {
+      // With a pummel before each throw.
+      for (u32 i = frame - 10; i < frame; ++i)
+      {
+        replay.frames[i].after[0].action = 0x39;
+        replay.frames[i].after[1].action = 0x3E;
+      }
+      Hit(&replay, 1, frame - 5, 1, 10);
+      Attack(&replay, frame, {0x3C, 90}, 8, 14);
+      for (u32 i = frame + 20; i < frame + 45; ++i)
+        replay.frames[i].after[1].action = action;
+    }
+    return replay;
+  };
+  std::vector<Moment> moments = FindMoments(make_match(0x61));
+  ASSERT_EQ(moments.size(), 1u);
+  EXPECT_EQ(moments[0].chain, "Tech chase");
+  EXPECT_EQ(moments[0].chain_moves, "fthrow ~ fthrow ~ fthrow");
+  EXPECT_FLOAT_EQ(moments[0].combo_damage, 27);
+
+  // It doesn't count if the opponent just stood there.
+  EXPECT_TRUE(FindMoments(make_match(STANDING)).empty());
+}
+
+TEST(MinusReplayMomentsTest, FlameChoke)
+{
+  constexpr u16 CHOKED = 0xEA;
+  Replay replay = MakeMatchWith(0x16);
+  // If both fall, there's no damage at all.
+  for (u32 i = 1000; i < 1060; ++i)
+  {
+    replay.frames[i].after[0].action = i < 1010 ? 0x113 : 0x118;
+    if (i >= 1010)
+      replay.frames[i].after[1].action = CHOKED;
+  }
+  KnockOut(&replay, 1, 1080, 0, -10);
+  KnockOut(&replay, 0, 1090, 0, -10);
+  const std::vector<Moment> moments = FindMoments(replay);
+  ASSERT_EQ(moments.size(), 1u);
+  EXPECT_EQ(moments[0].chain, "Ganoncide");
+  EXPECT_EQ(moments[0].kind, MomentKind::DoubleKO);
+}
+
+TEST(MinusReplayMomentsTest, WomboCombo)
+{
+  Replay replay = MakeMatch();
+  // Players 1 and 2 against player 3.
+  u8* const players = &replay.start.match_settings[PLAYERS_OFFSET];
+  players[PLAYER_SIZE + 1] = 0;
+  players[2 * PLAYER_SIZE + 0xB] = 1;
+  for (Frame& frame : replay.frames)
+    frame.after.push_back({1, false, 0, 3, STANDING, 0.0f, 0.0f, 1.0f, 0.0f});
+  for (const u32 frame : {1000, 1030, 1060})
+    Hit(&replay, 1, frame, 30, 40);
+  KnockOut(&replay, 1, 1110);
+  std::vector<Moment> moments = FindMoments(replay);
+  ASSERT_EQ(moments.size(), 1u);
+  EXPECT_EQ(moments[0].chain, "Wombo Combo");
+
+  // Everyone for themselves.
+  players[PLAYER_SIZE + 0xB] = 2;
+  moments = FindMoments(replay);
+  ASSERT_EQ(moments.size(), 1u);
+  EXPECT_EQ(moments[0].chain, "");
 }
